@@ -549,6 +549,7 @@ async function copyText(textValue, titleText) {
 }
 
 async function operate(action, element) {
+  if (action.startsWith("cx-")) return codexAction(action,element);
   const id = element.dataset.id;
   const item = itemFor(id);
   const ref = refFor(id);
@@ -828,7 +829,7 @@ function foregroundRefresh() {
     if (pendingRefresh) {
       try { await pendingRefresh; } catch { /* retry once on return */ }
     }
-    if (!document.hidden) await autoRefresh(true);
+    if (!document.hidden) { void pollHistory("refresh"); await autoRefresh(true); }
   }, 120);
 }
 window.addEventListener("focus", foregroundRefresh);
@@ -844,6 +845,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 history.replaceState({sj:true,depth:0},"",location.hash || "#today");
 void load({draw:false}).then(async () => {
   await navigate({focus:false});
+  void pollHistory();
   await autoRefresh();
 }).catch(error => {
   state.lastError = error.message;

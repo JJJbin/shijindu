@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 p=Path(sys.argv[1])
 s=p.read_text().replace('if panel.runModal() == .OK, let url=panel.url {\n            setupFolder(url)', 'do {\n            setupFolder(testHome.appendingPathComponent("示例项目"))')
-s=s.replace('return a.runModal() == .alertSecondButtonReturn','return action=="启用自动简报" && details.contains("report_progress") && details.contains(testHome.path)')
+s=s.replace('return a.runModal() == .alertSecondButtonReturn','return action=="启用 MCP 和 Skill" && details.contains(testHome.path) || action=="启用自动简报" && details.contains("report_progress") && details.contains(testHome.path)')
 p.write_text(s)
 PYTHON
 cat portable/WindowTests.swift >> "$fresh/main.swift"

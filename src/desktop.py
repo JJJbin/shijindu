@@ -85,6 +85,77 @@ def add(lib, location, index, bind=None):
     return key
 
 
+
+def skill_file():
+    base = CONFIG.parent/"skills"
+    folder = base/"shijindu-progress"
+    target = folder/"SKILL.md"
+    source = Path(__file__).parent/"skills/shijindu-progress/SKILL.md"
+    if any(x.is_symlink() for x in (CONFIG.parent,base,folder,target)):
+        raise Problem("Skill 目录含链接，请手动核对。")
+    content = source.read_bytes()
+    if folder.exists() and (not folder.is_dir() or set(folder.iterdir()) != {target}
+            or not target.is_file() or target.read_bytes()!=content):
+        raise Problem("已有不同的同名 Skill，未覆盖。")
+    return target,content
+
+
+def bridge(lib,task,args):
+    from shijindu.history import History
+    target,content = skill_file()
+    if task=="remove-skill":
+        if target.exists():
+            target.unlink()
+            target.parent.rmdir()
+        return "已移除配套 Skill。MCP 权限请在「各项目」单独管理。"
+    paths = sorted(History(DATA).scope.values())
+    records = folders_for_bridge(lib)
+    allowed = []
+    for name in paths:
+        path = Path(name)
+        if (not path.is_dir() or path.resolve()!=path or Path.home().is_relative_to(path)
+                or path.is_relative_to(DATA) or path.is_relative_to(CONFIG.parent)
+                or not path.is_relative_to(Path.home()) or path.parent==Path.home() and
+                path.name in {"Documents","Desktop","Library","Downloads","Projects","Developer"}):
+            continue
+        if any(v["path"]==name and (not v["enabled"] or v.get("relink")) for v in records.values()):
+            continue
+        allowed.append(name)
+    if not allowed:
+        raise Problem("没有可自动接入的目录。请在「各项目」手动选择具体项目。")
+    _,existing = config()
+    if existing is not None and existing!=ENTRY:
+        raise Problem("已有不同的同名 MCP，保留原设置。历史整理仍可使用。")
+    proof = fingerprint([allowed,records])
+    if task=="bridge-preview":
+        return proof+"\n"+"\n".join(allowed)+f"\n共 {len(allowed)} 个目录，跳过 {len(paths)-len(allowed)} 个。"
+    if args != [proof]:
+        raise Problem("授权范围变化，请重新预览。")
+    connect()
+    if not target.exists():
+        target.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+        with target.open("xb") as f:
+            f.write(content)
+    with lib.connect(write=True) as cx:
+        if meta(cx,"folders",{})!=records:
+            raise Problem("项目已变化。MCP 和 Skill 已登记，请重新核对项目。")
+        for name in allowed:
+            if any(v["path"]==name for v in records.values()):
+                continue
+            key = "p-"+fingerprint(name)[:20]
+            if key in records:
+                raise Problem("项目已迁移，请手动关联。")
+            records[key]=dict(path=name,label=Path(name).name[:80],aliases="",index=False,enabled=True)
+        put_meta(cx,"folders",records)
+        put_meta(cx,"scope",{"enabled":sorted(Projects().enabled(cx))})
+    return f"已为 {len(allowed)} 个项目接入 MCP 和 Skill。请在 Codex 新开会话。"
+
+
+def folders_for_bridge(lib):
+    with lib.connect() as cx:
+        return meta(cx,"folders",{})
+
+
 def main():
     os.umask(0o077)
     task=sys.argv[1]
@@ -99,6 +170,9 @@ def main():
         print("on" if config()[1]==ENTRY else "off")
         return
     lib=Library(DB)
+    if task in ("bridge-preview","bridge","remove-skill"):
+        print(bridge(lib,task,sys.argv[2:]))
+        return
     if task in ("export","backup","inspect","restore"):
         from transfer import transfer
         print(transfer(lib,task,sys.argv[2:]))

@@ -3,7 +3,7 @@
 const view = document.querySelector("#view");
 const dialog = document.querySelector("#dialog");
 const notice = document.querySelector("#notice");
-const routes = {today:"今天", needs:"我的需求", ideas:"想法", projects:"各项目", results:"成果"};
+const routes = {today:"今天", codex:"Codex", needs:"我的需求", ideas:"想法", projects:"各项目", results:"成果"};
 const terminal = new Set(["done", "cancelled", "unadopted"]);
 const state = { data: null, filters: {}, detail: new Map(), review: null, lastError: "", viewReady: false };
 
@@ -129,7 +129,7 @@ function coverageStrip() {
   const connect=connected ? tag("MCP 已接入","good") : btn("connect","接入 Codex MCP",{style:"secondary"});
   const setup=btn("setup","连接 Codex 项目",{style:"primary"});
   const add=btn("folder","添加项目",{style:"secondary"});
-  if (showGuide && routeNow()[0]==="today" && !moved.length) {
+  if (!hasHistory() && showGuide && routeNow()[0]==="today" && !moved.length) {
     const step=(n,done,name,note,action)=>`<div class="starter"><span class="${done?"ready":""}">${done?"✓":n}</span><h3>${name}</h3>${helper(note)}<div>${action}</div></div>`;
     return `<section class="start-here">
       <div class="intro-heading"><h2>从一件小事开始</h2>${btn("hide-guide","收起指引",{style:"quiet"})}</div>
@@ -137,7 +137,7 @@ function coverageStrip() {
       ${step(1,items.length,"记下第一件事","写下想法，之后可整理成需求。不接入 Codex 也能用。",
           items.length ? btn("capture","再记一条") : btn("capture","随手记一条",{style:"primary"}))}
       ${step(2,active.length && connected,"连接自己的 Codex","选择一个项目文件夹，按提示确认。只在本机登记工具，无需手写配置。",setup)}
-      ${step(3,false,"在 Codex 新开会话","在同一目录工作。确认项目规则后，Agent 可以主动汇报后续进展。不会导入聊天历史。",active.length ? href("projects","","查看项目") : "")}
+      ${step(3,false,"在 Codex 新开会话","在同一目录工作。确认项目规则后，Agent 可以主动汇报后续进展。历史可在 Codex 页另行授权。",active.length ? href("projects","","查看项目") : "")}
       </div>
       <div class="actions">${add}${connect}${btn("restore-backup","从旧 Mac 恢复")}${manage}
       ${active.length ? href("projects","","设置 Agent 规则 →") : helper("项目接入后，可在「各项目」预览 Agent 规则。")}</div>
@@ -222,7 +222,7 @@ function todayView() {
   const feed = changes.slice(0,3).map(renderChange).join("");
   const rest = changes.length > 3 ? `<details><summary>其余变化 · ${changes.length - 3} 组</summary>
     ${changes.slice(3).map(renderChange).join("")}</details>` : "";
-  return title("今天的工作", today, href("review","","查看日周回顾")) + coverageStrip() +
+  return title("今天的工作", today, href("review","","查看日周回顾")) + historyBanner() + coverageStrip() +
     `<div class="columns"><div>${hero}
     ${section("正在跟进", active.slice(0,5).map(item => itemRow(item,true)).join("") +
       activeRefs.slice(0,Math.max(0,5-active.length)).map(ref => refRow(ref,true)).join("") ||
@@ -353,7 +353,7 @@ function projectsView() {
   const selected = projects.filter(project => !status || (status === "checked" ?
     project.checked : status === "enabled" ? project.enabled : project.state === status));
   const command = projects.some(p=>p.enabled) ? btn("refresh","立即刷新") : "";
-  return title("各项目", "按项目职责查看原卡、成果和接下来要做的事。",command) + coverageStrip() +
+  return title("各项目", "按项目职责查看原卡、成果和接下来要做的事。",command) + historyBanner() + cxProjects() + coverageStrip() +
     `<div class="filters" data-filter-page="projects"><label><span class="small">读取状态</span>
       <select name="source" aria-label="读取状态">${options({"":"全部项目",checked:"曾读取过",enabled:"已纳入范围",failed:"读取失败",
         paused:"已暂停",unavailable:"未接入",empty:"无可用记录",excluded:"已排除"},status)}</select></label></div>
@@ -618,7 +618,7 @@ function render() {
     return;
   }
   const pages = {
-    today: todayView, needs: () => listView("need"), ideas: () => listView("idea"), item: detailView,
+    today: todayView, codex: codexView, needs: () => listView("need"), ideas: () => listView("idea"), item: detailView,
     projects: projectsView, project: projectView, ref: refView, results: resultsView,
     search: searchView, review: reviewView,
   };

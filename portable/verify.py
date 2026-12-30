@@ -237,8 +237,68 @@ if "--upgrade" in sys.argv:
         print("upgrade: existing record, project identity and new backup OK")
     sys.exit(0)
 
+
+def history_only(home):
+    import time
+    home.mkdir()
+    project=home/"Demo"
+    project.mkdir()
+    folder=home/".codex/sessions/2026/01/01"
+    folder.mkdir(parents=True)
+    def entry(kind,**values):
+        return json.dumps(dict(type=kind,payload=values,timestamp="2026-01-01T10:00:00Z"))+"\n"
+    sample=folder/"rollout-demo.jsonl"
+    sample.write_text(entry("session_meta",id="01",cwd=str(project))+
+                      entry("event_msg",type="user_message",message="检查新的示例表单")+
+                      entry("event_msg",type="agent_message",message="正在准备"))
+    baseline=sample.read_bytes()
+    session=Session(home)
+    session.api()
+    def poll(action,**kw):
+        res=session.api("/codex",dict(action=action,**kw))
+        for _ in range(200):
+            if not res["running"]:
+                return res
+            time.sleep(.03)
+            res=session.api("/codex",{})
+        raise AssertionError("scan timeout")
+    assert not poll("poll")["choices"]
+    listed=poll("discover")
+    assert "表单" not in str(listed)
+    key,=listed["choices"]
+    approved=poll("select",ids=[key])
+    assert approved["groups"][0]["entries"][0]["status"]=="进行中"
+    assert not session.api()["projects"]
+    assert not (home/".codex/config.toml").exists()
+    backup=home/"empty.sjbackup"
+    run(home,"backup",str(backup))
+    with zipfile.ZipFile(backup) as z:
+        assert all(b"Demo" not in z.read(n) and "表单".encode() not in z.read(n) for n in z.namelist())
+    session.close()
+    assert sample.read_bytes()==baseline
+    with sample.open("a") as f:
+        f.write(entry("event_msg",type="user_message",message="再检查手机端"))
+        f.write(entry("event_msg",type="agent_message",message="已完成，请确认附件 example.pdf"))
+    session=Session(home)
+    session.api()
+    e=poll("poll")["groups"][0]["entries"][0]
+    assert e["status"]=="待你确认" and len(e["steps"])==1 and e["files"]==["example.pdf"]
+    proof=run(home,"bridge-preview").splitlines()[0]
+    run(home,"bridge",proof)
+    assert len(session.api()["projects"])==1
+    assert not (project/"AGENTS.md").exists()
+    assert (home/".codex/skills/shijindu-progress/SKILL.md").is_file()
+    run(home,"remove-skill")
+    assert not (home/".codex/skills/shijindu-progress/SKILL.md").exists()
+    assert not poll("select",ids=[])["groups"]
+    assert len(session.api()["projects"])==1
+    session.close()
+    print("PASS history-only onboarding, no prior config, isolated backup, resume, bridge, revoke")
+
+
 before=digest()
 with tempfile.TemporaryDirectory() as temp:
+    history_only(Path(temp).resolve()/"no-settings")
     root=Path(temp).resolve()
     transfer_checks(root)
     check(root/"新用户 A")

@@ -265,3 +265,25 @@ border-radius:18px;padding:20px 24px;display:flex;gap:12px 20px;align-items:cent
 .starter p{margin:0 0 14px;flex:1}
 .intro-box{margin-bottom:16px}
 @media(max-width:740px){.start-steps{grid-template-columns:1fr}.start-here{padding:14px}.starter{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center}.starter h3{margin:0}.starter p,.starter div{grid-column:2;margin:0}}
+
+.cx-banner,.cx-panel {border:1px solid #dcd6f4;background:linear-gradient(110deg,#faf9ff,#eeebff);padding:21px 24px;margin-bottom:20px;border-radius:var(--radius)}
+.cx-banner,.cx-row {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.cx-banner>div {flex:1 1 280px;min-width:0}
+.cx-banner h2,.cx-card h3 {margin:6px 0;line-height:1.45;overflow-wrap:anywhere}
+.cx-banner p,.cx-row {color:var(--dim);font-size:.9rem;margin:0}
+.cx-kicker {font-size:.76rem;font-weight:700;letter-spacing:.09em;color:var(--accent)}
+.cx-grid,.cx-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:20px;align-items:start}
+.cx-controls {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.cx-controls select,.cx-controls label {min-width:0;width:100%}
+.cx-controls select {display:block;margin-top:5px;min-height:42px;padding:6px 10px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px}
+.cx-list {max-height:45vh;overflow:auto;margin:16px 0}
+.cx-list label {display:flex;align-items:center;gap:14px;padding:10px;border-bottom:1px solid var(--line);cursor:pointer}
+.cx-list input {flex:none;width:18px;height:18px;accent-color:var(--accent)}
+.cx-list small {display:block;color:var(--dim)}
+.cx-card,.cx-list,.cx-entry,.cx-banner {overflow-wrap:anywhere;min-width:0}
+.cx-grid .cx-card {margin:0}
+.cx-card summary,.cx-panel summary {color:var(--accent);cursor:pointer;font-weight:600;margin-top:12px}
+.cx-entry {border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:.92rem}
+textarea[name=cx-prompt] {min-height:35vh}
+@media(max-width:960px){.header-inner{flex-wrap:wrap}nav{order:3;width:100%;overflow-x:auto}nav a{white-space:nowrap}}
+@media(max-width:740px){.cx-grid,.cx-controls{grid-template-columns:minmax(0,1fr)}.cx-banner,.cx-panel{padding:15px}.cx-controls{gap:8px}}

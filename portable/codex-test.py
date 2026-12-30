@@ -27,6 +27,9 @@ def call(method,**params):
 try:
     call('initialize',clientInfo=dict(name="standalone_check",title="test",version="1.0"),capabilities=dict(experimentalApi=True))
     call('initialized')
+    skills=call("skills/list",cwds=[str(project)],forceReload=True)["data"]
+    assert any(s["name"]=="shijindu-progress" for item in skills for s in item["skills"])
+    print("PASS Codex discovered bundled Skill")
     for folder in (project,home):
         ctx=call("thread/start",cwd=str(folder),ephemeral=True,approvalPolicy="never",sandbox="read-only")
         ident=ctx['thread']['id']

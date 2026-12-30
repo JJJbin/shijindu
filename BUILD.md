@@ -1,6 +1,6 @@
 # 开发与本机验证
 
-普通用户按 [使用指南](GUIDE.txt) 安装即可。首次打开不需要配置服务器、Python 或 API 密钥。只有选择接入项目时才需要本机 Codex。MCP 注册不会导入聊天历史，进度来自新提交的简报或用户另外授权的兼容任务文件。
+普通用户按 [使用指南](GUIDE.txt) 安装即可。首次打开不需要配置服务器、Python 或 API 密钥。只有选择接入项目时才需要本机 Codex。历史整理、MCP 简报和兼容任务文件各自授权。
 
 ## 从源码构建
 
@@ -19,6 +19,12 @@ python3 -B portable/codex-test.py
 第一次构建从 python.org 获取固定版本的 universal2 安装包，校验摘要和签名，只解包使用。也可预先放到 `.local/distribution/runtime.pkg`。应用包含两种 Mac 架构，使用本机临时签名。DMG 写入 `dist/`，同名文件存在时请先保存至其他目录。安装测试只读挂载并复制到隔离目录。WebKit 用例用临时项目代替手动选目录和确认规则，最后一条需要本机可执行的 Codex CLI，仅使用临时配置，不发起模型对话。
 
 应用运行数据位于当前账号的 `~/Library/Application Support/Shijindu`，请勿提交数据库和导出文件。测试始终使用临时 HOME 和 CODEX_HOME。不要以日常用户直接运行测试用的命令行写入示例。
+
+## 2.0 会话兼容性
+
+`src/shijindu/history.py` 在授权后解析 CODEX_HOME（默认 ~/.codex）下 sessions、archived_sessions 的 JSONL。识别首行 session_meta 的 cwd 和 id，按 event_msg 或 response_item 中的可见消息整理。每行限 2 MiB，不跟随符号链接，末尾未换行时等下次补读。历史是本地格式适配，遇到新格式先用脱敏样例扩充测试。读取范围保存在用户数据目录的 codex-scope.json，消息摘要仅驻留当前服务进程。
+
+`src/skills/shijindu-progress/SKILL.md` 随应用打包，确认后装入当前用户的 Codex skills 目录。用真实 Codex app-server 测试发现和工具时不调用模型。不要在有私人会话的 HOME 中运行验收。
 
 ## 代码布局
 

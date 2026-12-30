@@ -243,6 +243,15 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
         case "show-guide":guide()
         case "backup":backup()
         case "restore":restore()
+        case "bridge":
+            let preview=run(["bridge-preview"])
+            guard preview.0 else {announce(preview);return}
+            let parts=preview.1.split(separator:"\n",maxSplits:1)
+            guard parts.count==2 else {return}
+            let text="这些目录和子目录中的 Codex 将可调用拾进度的项目工具。将在当前用户的 Codex 配置中登记 MCP 并安装 shijindu-progress Skill。不会改动项目文件。权限独立于会话读取。\n\n"+String(parts[1])
+            if confirm("启用项目简报？",text,"启用 MCP 和 Skill"){announce(run(["bridge",String(parts[0])]))}
+        case "remove-skill":
+            if confirm("移除配套 Skill？","仅移除本应用提供且内容未变的 shijindu-progress。MCP 和项目授权保留。","移除"){announce(run(["remove-skill"]))}
         case "setup":setup()
         case "add":add()
         case "connect":connect()

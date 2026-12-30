@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 from urllib.parse import quote, urlsplit
 
+from .history import History
 from .catalog import folders
 from .model import CONDITIONS, PRIORITIES, RESULT_STATES, RESULT_TYPES, STATES, Problem, json_text, key
 from .sources import STATUS, read_at
@@ -17,6 +18,7 @@ from .sources import STATUS, read_at
 WEB = Path(__file__).resolve().parents[1] / "web"
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/codex.js": ("codex.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/interactions.js": ("interactions.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -44,6 +46,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.lib = lib
         self.work = work
+        self.history = History(data)
         self.files = data / "files"
         self.token = secrets.token_urlsafe(32)
         self.session = secrets.token_urlsafe(32)
@@ -174,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path):
         lib, work = self.server.lib, self.server.work
         body = self.body()
+        if path == "/api/codex":
+            return self.server.history.request(body)
         if path == "/api/reviews/preview":
             return lib.preview_review(body, work)
         if path == "/api/evidence/preview":

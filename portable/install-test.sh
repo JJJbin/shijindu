@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 testdir=$(mktemp -d "$PWD/.local/distribution/install-XXXXXX")
 mount="$testdir/volume"
 mkdir -p "$mount" "$testdir/new/Applications"
-hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/拾进度-1.4.0-universal.dmg
+hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/拾进度-2.0.0-universal.dmg
 trap 'hdiutil detach "$mount" >/dev/null' EXIT
 test "$(ls -A "$mount" | wc -l)" -eq 3
 ls -la@ "$mount"
