@@ -1,7 +1,21 @@
-# 拾进度试用许可
+MIT License
 
-允许个人及组织在有权使用的 Mac 上免费下载、安装和试用本仓库发布的拾进度应用，并为自用保留备份。欢迎分享原发布页链接。
+Copyright (c) 2026 JJJbin
 
-本许可不授予转售、重新打包分发或以其他产品名发布应用的权利。未明确授予的权利由相应权利人保留。试用前请备份重要资料。
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-本许可不改变第三方组件原有的许可。应用内含 Python 3.14.7 运行时及部分标准库，许可与声明见 [Python-LICENSE.txt](Python-LICENSE.txt) 和应用资源目录中的同名文件。
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

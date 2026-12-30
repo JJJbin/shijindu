@@ -1,0 +1,271 @@
+"""Exercise the installed DMG copy with two empty, independent home directories."""
+import sqlite3
+from contextlib import closing
+import hashlib, http.client, json, os, shutil, subprocess as sp, sys, tempfile, tomllib, zipfile
+from pathlib import Path
+from uuid import uuid4
+
+app=Path(sys.argv[1]).resolve(strict=True)
+exe=app/"Contents/MacOS/ProgressHost"
+prefix=["/usr/bin/arch","-x86_64"] if "--intel" in sys.argv else []
+
+def digest():
+    data=hashlib.sha256()
+    for f in sorted(app.rglob("*")):
+        assert not f.is_symlink()
+        if f.is_file():
+            assert f.suffix not in (".sqlite",".sqlite3",".toml",".db",".json",".pyc",".yml",".env")
+            content=f.read_bytes()
+            data.update(content)
+            if f.suffix==".zip":
+                with zipfile.ZipFile(f) as z:
+                    assert all(n.endswith('.py') for n in z.namelist())
+                    content=b"".join(z.read(n) for n in z.namelist())
+            for marker in [str(Path.home()).encode(),b"BEGIN PRIVATE KEY-----",b"shijindu/.local"]:
+                assert marker.lower() not in content.lower(),(f,marker)
+    return data.digest()
+
+def launch(h):
+    return dict(HOME=str(h),PATH="/no-python",CODEX_HOME=str(h/".codex"),LANG="en_US.UTF-8")
+
+class Session:
+    def __init__(self,home):
+        self.p=sp.Popen([*prefix,exe,"serve"],stdin=sp.PIPE,stdout=sp.PIPE,env=launch(home),cwd=home)
+        self.url,self.secret=self.p.stdout.readline().decode().strip().split()
+        assert self.url.startswith("http://127.0.0.1:")
+        assert self.request("/",auth=False)[0]==403
+        code,_,headers=self.request("/")
+        assert code==200
+        self.cookie=headers["Set-Cookie"].split(";")[0]
+        for path in ["/app.js","/style.css","/interactions.js"]:
+            assert self.request(path)[0]==200
+
+    def request(self,path,body=None,auth=True):
+        conn=http.client.HTTPConnection(self.url[7:],timeout=10)
+        headers={}
+        if auth:
+            if hasattr(self,"cookie"):headers["Cookie"]=self.cookie
+            else:headers["Authorization"]="Bearer "+self.secret
+        if body is not None:
+            headers.update({"Content-Type":"application/json","Idempotency-Key":uuid4().hex,
+                            "Origin":self.url,"X-Shijindu":self.csrf})
+        conn.request("GET" if body is None else "POST",path,body=json.dumps(body) if body is not None else None,headers=headers)
+        r=conn.getresponse()
+        result=r.status,r.read(),dict(r.getheaders())
+        conn.close()
+        return result
+
+    def api(self,path="/state",body=None):
+        status,data,_=self.request("/api"+path,body)
+        assert status==200,(status,data[:200])
+        value=json.loads(data)
+        if path=="/state":self.csrf=value["csrf"]
+        return value
+
+    def close(self):
+        self.p.stdin.close()
+        assert self.p.wait(timeout=5)==0
+
+def run(h,*args,accepted=True):
+    v=sp.run([*prefix,exe,*args],env=launch(h),cwd=h,capture_output=True,text=True)
+    assert (v.returncode==0)==accepted,(v.stdout,v.stderr)
+    return v.stdout.strip()
+
+def blank(home):
+    root=home/"Library/Application Support/Shijindu"
+    with closing(sqlite3.connect((root/"library.sqlite3").as_uri()+"?mode=ro",uri=True)) as cx:
+        tables={t for t, in cx.execute("select name from sqlite_master where type='table'")}
+        assert tables=={"items","events","requests","coverage","refs","ref_events","reviews","sqlite_sequence","meta"}
+        for t in tables-{"meta"}:
+            assert not cx.execute("select 1 from "+t).fetchone(),t
+        assert dict(cx.execute("select * from meta"))=={"schema":"1","demo":"false"}
+    assert set(f.name for f in root.iterdir()) <= {"library.sqlite3","library.sqlite3-shm","library.sqlite3-wal"}
+    print("zero rows in 8 tables; only schema and demo=false in meta")
+def check(home):
+    home.mkdir()
+    config=home/".codex/config.toml"
+    server=Session(home)
+    start=server.api()
+    assert not any(start[k] for k in ("items","refs","reports","projects"))
+    blank(home)
+    assert not config.exists()
+    print("empty start, browser authentication, bundled runtime OK")
+    folder=home/"新项目 甲"
+    folder.mkdir()
+    run(home,"add",str(folder),"reports")
+    project=server.api()["projects"][0]["id"]
+    server.api("/records",dict(action="capture",text="第一次记录",project=project))
+    server.close()
+    server=Session(home)
+    assert server.api()["items"][0]["original"]=="第一次记录"
+    print("save, quit and relaunch OK")
+    run(home,"connect")
+    original=config.read_bytes()
+    run(home,"connect")
+    assert run(home,"status")=="on" and original==config.read_bytes()
+    m=tomllib.loads(config.read_text())["mcp_servers"]["shijindu"]
+    assert m["command"]==str(exe)
+    def tools(cwd,actions):
+        p=sp.Popen([*prefix,m["command"],*m["args"]],stdin=sp.PIPE,stdout=sp.PIPE,env=launch(home),cwd=cwd,text=True)
+        def rpc(method,**params):
+            print(json.dumps(dict(id=1,jsonrpc="2.0",method=method,params=params)),flush=True,file=p.stdin)
+            return json.loads(p.stdout.readline())["result"]
+        rpc("initialize",protocolVersion="2025-11-25")
+        names=rpc("tools/list")["tools"]
+        assert len(names)==(8 if actions else 0)
+        for name,args in actions:
+            result=rpc("tools/call",name=name,arguments=args)
+            assert not result["isError"],result
+        p.stdin.close()
+        assert p.wait(timeout=4)==0
+    tools(home,[])
+    tools(folder,[("list_projects",{}),("capture_idea",dict(text="想法二",request_id="idea-a")),
+                  ("report_progress",dict(task="验收",summary="已完成",next="核实",evidence="test.md")),
+                  ("get_today",{}),("get_review",dict(kind="week")),("refresh_sources",{}),
+                  ("get_task",dict(id="SJ-00001")),("search_progress",dict(query="记录"))])
+    assert len(server.api()["items"])==2 and len(server.api()["reports"])==1
+    print("one-click config, all 8 MCP calls and directory isolation OK")
+    aux=home/"辅助"
+    tasks=aux/"work_tracker/tasks"
+    tasks.mkdir(parents=True)
+    (tasks/"a.md").write_text("# a\n| status | active |\n")
+    (tasks.parent/"active_tasks.yml").write_text("tasks:\n  - id: a\n    title: 调试\n    status: active\n    task_file: tasks/a.md\n")
+    run(home,"add",str(aux),"index")
+    server.api("/work/refresh",{})
+    assert server.api()["refs"][0]["title"]=="调试"
+    scope=server.api("/work/scope")
+    server.api("/work/scope",dict(proof=scope["proof"],enabled=[]))
+    tools(folder,[])
+    assert not server.api()["refs"]
+    server.close()
+    print("optional index and immediate revocation OK")
+
+def transfer_checks(root):
+    home=root/"source"
+    home.mkdir()
+    folder=home/"项目"
+    folder.mkdir()
+    a=Session(home)
+    assert a.api()["showGuide"]
+    run(home,"guide","hide")
+    assert not a.api()["showGuide"]
+    run(home,"guide","show")
+    run(home,"add",str(folder),"reports")
+    project=a.api()["projects"][0]["id"]
+    agent=folder/"AGENTS.md"
+    agent.write_text("原有规则")
+    def plan():
+        return run(home,"preview",project).splitlines()[0]
+    rev=plan()
+    assert agent.read_text()=="原有规则"
+    agent.write_text("改动后的规则")
+    run(home,"rules",project,rev,accepted=False)
+    run(home,"rules",project,plan())
+    assert agent.read_text().count("shijindu-progress:v1")==1
+    run(home,"rules",project,plan())
+    assert agent.read_text()=="改动后的规则"
+    agent.unlink()
+    agent.symlink_to(folder/"elsewhere")
+    run(home,"preview",project,accepted=False)
+    assert not (folder/"elsewhere").exists()
+    print("guide persistence and rule preview, conflict, rollback, symlink checks OK")
+    a.api("/records",dict(action="capture",kind="need",text="跨机迁移",project=project))
+    files=home/"Library/Application Support/Shijindu/files"
+    files.mkdir()
+    (files/"附件.txt").write_text("本机附件")
+    txt=root/"阅读.txt"
+    run(home,"export",str(txt))
+    assert "跨机迁移" in txt.read_text()
+    run(home,"export",str(txt),accepted=False)
+    backup=root/"旧 Mac.sjbackup"
+    run(home,"backup",str(backup))
+    run(home,"backup",str(backup),accepted=False)
+    a.close()
+    dest=root/"destination"
+    dest.mkdir()
+    b=Session(dest)
+    b.api()
+    b.api("/records",dict(action="capture",text="目标电脑"))
+    key=run(dest,"inspect",str(backup)).splitlines()[0]
+    bad=root/"corrupt.sjbackup"
+    bad.write_bytes(backup.read_bytes()[:100])
+    run(dest,"inspect",str(bad),accepted=False)
+    run(dest,"restore",str(backup),"invalid",accepted=False)
+    assert b.api()["items"][0]["original"]=="目标电脑"
+    run(dest,"restore",str(backup),key)
+    state=b.api()
+    assert state["items"][0]["original"]=="跨机迁移"
+    assert state["projects"][0]["relink"] and not state["projects"][0]["enabled"]
+    assert not (dest/".codex").exists()
+    data=dest/"Library/Application Support/Shijindu"
+    assert (data/"files/附件.txt").read_text()=="本机附件"
+    previous=next((data/"恢复前备份").glob("*.sjbackup"))
+    new=dest/"新的位置"
+    new.mkdir()
+    run(dest,"add",str(new),"reports",project)
+    row=b.api()["projects"][0]
+    assert row["id"]==project and row["enabled"] and row["paths"]==[str(new)]
+    (data/"files/附件.txt").write_text("不同附件")
+    run(dest,"restore",str(backup),key,accepted=False)
+    assert b.api()["projects"][0]["enabled"]
+    assert (data/"files/附件.txt").read_text()=="不同附件"
+    proof=run(dest,"inspect",str(previous)).splitlines()[0]
+    run(dest,"restore",str(previous),proof)
+    assert b.api()["items"][0]["original"]=="目标电脑"
+    b.close()
+    print("backup, corrupt input, changed preview, migration, project relink, file conflict and rollback OK")
+
+
+if "--upgrade" in sys.argv:
+    with tempfile.TemporaryDirectory() as temp:
+        home=Path(temp)
+        current=exe
+        exe=Path(sys.argv[sys.argv.index("--upgrade")+1]).resolve(strict=True)/"Contents/MacOS/ProgressHost"
+        folder=home/"迁移项目"
+        folder.mkdir()
+        run(home,"add",str(folder),"reports")
+        old=Session(home)
+        project=old.api()["projects"][0]["id"]
+        old.api("/records",dict(action="capture",text="升级保留",project=project))
+        old.close()
+        exe=current
+        upgraded=Session(home)
+        assert upgraded.api()["items"][0]["original"]=="升级保留"
+        assert upgraded.api()["projects"][0]["id"]==project
+        run(home,"backup",str(home/"升级后.sjbackup"))
+        upgraded.close()
+        print("upgrade: existing record, project identity and new backup OK")
+    sys.exit(0)
+
+before=digest()
+with tempfile.TemporaryDirectory() as temp:
+    root=Path(temp).resolve()
+    transfer_checks(root)
+    check(root/"新用户 A")
+    h=root/"New B"
+    h.mkdir()
+    x=Session(h)
+    assert all(not x.api()[k] for k in ("items","projects","reports","refs"))
+    blank(h)
+    x.close()
+    cfg=h/".codex/config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('[mcp_servers.shijindu]\ncommand = "existing"\n')
+    run(h,"connect",accepted=False)
+    probe=h/"Example"
+    probe.mkdir()
+    run(h,"setup",str(probe),accepted=False)
+    check_empty=Session(h)
+    assert not check_empty.api()["projects"]
+    check_empty.close()
+    assert "existing" in cfg.read_text()
+    cfg.write_text('[mcp_servers.other]\ncommand = "existing"\n')
+    run(h,"connect")
+    assert "existing" in cfg.read_text()
+    key=run(h,"setup",str(probe))
+    assert key==run(h,"setup",str(probe))
+    assert not (probe/"AGENTS.md").exists()
+    assert run(h,"status")=="on"
+    print("second user empty, guided setup, existing settings and conflicting MCP protected")
+assert digest()==before
+print("payload clean and unchanged")
