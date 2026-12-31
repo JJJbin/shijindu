@@ -31,6 +31,12 @@ sealed partial class Desk : Form {
 
     [STAThread] static void Main() {
         Application.EnableVisualStyles();
+        try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch (WebView2RuntimeNotFoundException) {
+            if (MessageBox.Show("需要 Microsoft Edge WebView2 运行时。前往微软官网下载？",Title,MessageBoxButtons.YesNo)==DialogResult.Yes)
+                Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
+            return;
+        }
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using(var singleton = new System.Threading.Mutex(true,@"Local\Shijindu.Beta",out first))
@@ -63,7 +69,7 @@ sealed partial class Desk : Form {
         var runtime=new ToolStripMenuItem("运行");
         bar.Items.AddRange(new ToolStripItem[]{file,data,runtime});
         Item(file,"连接 Codex 项目…","setup"); Item(file,"添加项目…","add");
-        Item(file,"接入本机 MCP","connect"); Item(file,"显示入门指引","show-guide");
+        Item(file,"接入本机 MCP","connect"); Item(file,"断开拾进度工具…","disconnect"); Item(file,"显示入门指引","show-guide");
         Item(data,"导出个人记录…","export"); Item(data,"导出完整备份…","backup");
         Item(data,"从备份恢复…","restore"); Item(data,"查看自动备份","copies");
         Item(runtime,"运行自检与后台设置","health"); Item(runtime,"导出脱敏诊断…","diagnostic");
@@ -198,6 +204,9 @@ sealed partial class Desk : Form {
             return dlg.ShowDialog(this)==DialogResult.OK?dlg.SelectedPath:null;
     }
     string NewFile(string ext,string name) {
+#if SMOKE
+        if (ext=="json")return Path.Combine(local,"test-diagnostic.json");
+#endif
         using(var dlg=new SaveFileDialog {Filter=ext+"|*."+ext,FileName=name+"."+ext,DefaultExt=ext}) {
             if(dlg.ShowDialog(this)!=DialogResult.OK)return null;
             if(File.Exists(dlg.FileName))throw new ApplicationException("请用新文件名保存。");
@@ -221,7 +230,9 @@ sealed partial class Desk : Form {
             if(file!=null) {
                 using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write))
                 using(var writer=new StreamWriter(stream))writer.Write(json.Serialize(safe));
+#if !SMOKE
                 MessageBox.Show("诊断已保存到本机。未发送任何内容。",Title);
+#endif
             }
         } else await Script("window.showHealth("+json.Serialize(info)+")");
     }
@@ -275,6 +286,10 @@ sealed partial class Desk : Form {
                     }
                     break;
                 case "show-guide": case "hide-guide": result=Run("guide",op=="show-guide"?"show":"hide");break;
+                case "disconnect":
+                    if(Confirm("将移除本安装生成的 MCP 配置、两个 Skill 和四个钩子。不会删除项目、会话和个人库。历史读取和自动整理需单独关闭。确认断开？"))
+                        result=Run("disconnect");
+                    break;
                 case "connect": if(Confirm("在本机 Codex 配置中登记拾进度 MCP？"))result=Run("connect");break;
                 case "feedback": case "versions":
                     Process.Start("https://github.com/JJJbin/shijindu/"+(op=="feedback"?"issues/new/choose":"releases"));break;

@@ -25,6 +25,11 @@ sealed partial class Desk {
         await Check("document.querySelector('#nav [aria-current]').textContent==='各项目'");
         await Script("window.webkit.messageHandlers.desktop.postMessage('health')");
         await Check("document.querySelector('dialog[open]') && document.body.innerText.includes('运行自检')");
+        await Health(true);
+        var raw=System.IO.File.ReadAllText(System.IO.Path.Combine(local,"test-diagnostic.json"));
+        var fields=json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(raw);
+        if(fields.Count!=10 || fields["数据库"]!="正常" || raw.Contains("\\\\") || raw.Contains(Environment.UserName))
+            throw new Exception("Unexpected diagnostic report");
         keep=true;
         Close();
         if(Visible || service.HasExited)throw new Exception("background");

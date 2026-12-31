@@ -15,6 +15,7 @@ UninstallDisplayIcon={app}\Shijindu.exe
 OutputDir=..\dist
 OutputBaseFilename=Shijindu-3.0.0-beta.1-windows-x64
 WizardStyle=modern
+SetupIconFile=Shijindu.ico
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes

@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 $root=Resolve-Path '.local/win'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$refs=@('/nologo','/platform:x64','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll',"/r:$root\Microsoft.Web.WebView2.Core.dll","/r:$root\Microsoft.Web.WebView2.WinForms.dll")
+$refs=@('/nologo','/win32icon:windows\Shijindu.ico','/platform:x64','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll',"/r:$root\Microsoft.Web.WebView2.Core.dll","/r:$root\Microsoft.Web.WebView2.WinForms.dll")
 $log=& $csc @refs /target:winexe "/out:$root\Shijindu.exe" windows\Desk.cs
 if ($LASTEXITCODE) { throw ($log -join ' | ') }
 $log=& $csc @refs /target:exe /define:SMOKE "/out:$root\Exercise.exe" windows\Desk.cs windows\Smoke.cs

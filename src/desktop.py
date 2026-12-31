@@ -34,6 +34,10 @@ def config():
     return before,current
 
 
+def registration():
+    return '\n[mcp_servers.shijindu]\ncommand = '+json.dumps(str(EXE),ensure_ascii=False)+'\nargs = '+json.dumps(ENTRY['args'])+'\n'
+
+
 def connect():
     if str(EXE).startswith("/Volumes/") or "/AppTranslocation/" in str(EXE):
         raise Problem("请先把拾进度拖入“应用程序”，再从那里打开。")
@@ -43,7 +47,7 @@ def connect():
             raise Problem("已有同名 MCP 配置。为保护原设置，未覆盖。")
         return "本机 MCP 已接入。请在已添加的项目中打开 Codex 新会话。"
     CONFIG.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    addition='\n[mcp_servers.shijindu]\ncommand = '+json.dumps(str(EXE),ensure_ascii=False)+'\nargs = '+json.dumps(ENTRY['args'])+'\n'
+    addition=registration()
     after=before+addition.encode()
     if tomllib.loads(after.decode())["mcp_servers"]["shijindu"]!=ENTRY:
         raise Problem("未通过配置检查。")
@@ -242,6 +246,12 @@ def bridge(lib,task,args):
     allowed = []
     for name in paths:
         path = Path(name)
+        if os.name=="nt":
+            from shijindu.winfiles import local
+            try:
+                local(path)
+            except OSError:
+                continue
         if (not path.is_dir() or path.resolve()!=path or Path.home().is_relative_to(path)
                 or path.is_relative_to(DATA) or path.is_relative_to(CONFIG.parent)
                 or not path.is_relative_to(Path.home()) or path.parent==Path.home() and
@@ -336,6 +346,34 @@ def main():
     if task=="mcp":
         from shijindu.mcp import Bridge,serve
         serve(sys.stdin.buffer,sys.stdout.buffer,Bridge(DATA,Path.cwd()))
+        return
+    if task=="disconnect" and os.name=="nt":
+        # Only remove the exact TOML stanza this installation generated.
+        before,existing=config()
+        block=registration().encode()
+        if existing is not None and (existing!=ENTRY or before.count(block)!=1):
+            raise Problem("MCP 配置已被编辑，未更改任何配置。请在 Codex 手动断开。")
+        after=before.replace(block,b"",1) if existing else before
+        parsed=tomllib.loads(after.decode())
+        expected=tomllib.loads(before.decode())
+        if existing:
+            del expected["mcp_servers"]["shijindu"]
+            if not expected["mcp_servers"] and "mcp_servers" not in parsed:
+                del expected["mcp_servers"]
+        if parsed!=expected:
+            raise Problem("无法独立移除 MCP，请在 Codex 手动断开。")
+        bridge(Library(DB),"remove-skill",[])
+        if existing:
+            with tempfile.NamedTemporaryFile(dir=CONFIG.parent,delete=False) as f:
+                f.write(after)
+            tmp=Path(f.name)
+            try:
+                if config()[0]!=before:
+                    raise Problem("Skill 已移除。MCP 配置有变动，请手动断开。")
+                os.replace(tmp,CONFIG)
+            finally:
+                tmp.unlink(missing_ok=True)
+        print("已断开本机工具。历史读取和模型授权需在 Codex 页面单独关闭。")
         return
     if task=="connect":
         print(connect())

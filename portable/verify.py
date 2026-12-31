@@ -338,7 +338,17 @@ def history_only(home):
         run(home,"safety-copy")
         assert "已校验" in json.loads(run(home,"diagnose"))["本机自动备份"]
         print("PASS Windows hook processes, Skill and automatic backup")
-    run(home,"remove-skill")
+        config=home/".codex/config.toml"
+        original=config.read_bytes()
+        config.write_bytes(original.replace(b"args =",b"args  ="))
+        run(home,"disconnect",accepted=False)
+        assert (home/".codex/hooks.json").is_file()
+        config.write_bytes(original+b'\n[other]\nvalue = 7\n')
+        run(home,"disconnect")
+        assert tomllib.loads(config.read_text())=={"other":{"value":7}}
+        assert not (home/".codex/hooks.json").exists()
+    else:
+        run(home,"remove-skill")
     assert not (home/".codex/skills/shijindu-progress/SKILL.md").exists()
     assert not poll("select",ids=[])["groups"]
     assert len(session.api()["projects"])==1
