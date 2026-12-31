@@ -131,7 +131,7 @@ function coverageStrip() {
   const heading=moved.length ? moved.length+" 个项目需要重新关联" : issues.length ? "有项目需要核对" :
     active.length ? active.length+" 个项目已连接" : "个人工作台";
   const note=moved.length ? "在「各项目」选择新位置，原有记录会保留。" :
-    issues.length ? issues.map(p=>p.label).join("、") : (last ? "最近更新 "+fmt(last,true)+" · " : "")+"仅保存在这台 Mac";
+    issues.length ? issues.map(p=>p.label).join("、") : (last ? "最近更新 "+fmt(last,true)+" · " : "")+"仅保存在这台电脑";
   const manage=projects.length ? btn("scope","项目权限") : "";
   const connect=connected ? tag("MCP 已接入","good") : btn("connect","接入 Codex MCP",{style:"secondary"});
   const setup=btn("setup","连接 Codex 项目",{style:"primary"});
@@ -217,7 +217,7 @@ function homeWelcome(){
     <circle cx="254" cy="158" r="34" fill="#a2e3d1" stroke="#f6f4ff" stroke-width="5"/><path d="m240 158 10 10 18-21" stroke="#216858" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="m55 31 4 13 13 4-13 4-4 13-4-13-13-4 13-4zm231 11 3 10 10 3-10 3-3 10-3-10-10-3 10-3z" fill="#ecb763"/></svg></section>
     <div class="welcome-bottom"><h2>其他开始方式</h2>${btn("hide-guide","收起指引",{style:"quiet"})}</div>
-    <div class="welcome-links">${[["setup","talk","连接 Codex 项目","让新会话可以提交进度"],["folder","book","添加项目","选择本地文件夹"],["restore-backup","sync","从旧 Mac 恢复","导入已有的备份文件"]].map(([action,icon,label,desc])=>`<button data-action="${action}"><span>${hi(icon)}</span><div>${label}<small>${desc}</small></div>${hi("right")}</button>`).join("")}</div>`;
+    <div class="welcome-links">${[["setup","talk","连接 Codex 项目","让新会话可以提交进度"],["folder","book","添加项目","选择本地文件夹"],["restore-backup","sync","从备份恢复","导入已有的备份文件"]].map(([action,icon,label,desc])=>`<button data-action="${action}"><span>${hi(icon)}</span><div>${label}<small>${desc}</small></div>${hi("right")}</button>`).join("")}</div>`;
 }
 function homeRows(){
   const {reports=[],projects}=state.data;

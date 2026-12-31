@@ -4,12 +4,15 @@ from contextlib import closing
 import hashlib, http.client, json, os, shutil, subprocess as sp, sys, tempfile, tomllib, zipfile
 from pathlib import Path
 from uuid import uuid4
-from clean_build import build_lock
-
-build_lock()
+win=os.name=="nt"
+if not win:
+    from clean_build import build_lock
+    build_lock()
+storage="Local/Shijindu" if win else "Library/Application Support/Shijindu"
+opts=["-X","utf8","-B","-m","desktop"] if win else []
 
 app=Path(sys.argv[1]).resolve(strict=True)
-exe=app/"Contents/MacOS/ProgressHost"
+exe=app/("runtime/python.exe" if win else "Contents/MacOS/ProgressHost")
 prefix=["/usr/bin/arch","-x86_64"] if "--intel" in sys.argv else []
 
 def digest():
@@ -20,7 +23,7 @@ def digest():
             assert f.suffix not in (".sqlite",".sqlite3",".toml",".db",".json",".pyc",".yml",".env")
             content=f.read_bytes()
             data.update(content)
-            if f.suffix==".zip":
+            if not win and f.suffix==".zip":
                 with zipfile.ZipFile(f) as z:
                     assert all(n.endswith('.py') for n in z.namelist())
                     content=b"".join(z.read(n) for n in z.namelist())
@@ -29,11 +32,15 @@ def digest():
     return data.digest()
 
 def launch(h):
+    if win:
+        return dict(USERPROFILE=str(h),LOCALAPPDATA=str(h/"Local"),APPDATA=str(h/"Roaming"),
+                    SYSTEMROOT=os.environ["SYSTEMROOT"],PATH=os.environ["SYSTEMROOT"]+"\\System32",
+                    TEMP=str(h),TMP=str(h),CODEX_HOME=str(h/".codex"))
     return dict(HOME=str(h),PATH="/no-python",CODEX_HOME=str(h/".codex"),LANG="en_US.UTF-8")
 
 class Session:
     def __init__(self,home):
-        self.p=sp.Popen([*prefix,exe,"serve"],stdin=sp.PIPE,stdout=sp.PIPE,env=launch(home),cwd=home)
+        self.p=sp.Popen([*prefix,exe,*opts,"serve"],stdin=sp.PIPE,stdout=sp.PIPE,env=launch(home),cwd=home)
         self.url,self.secret=self.p.stdout.readline().decode().strip().split()
         assert self.url.startswith("http://127.0.0.1:")
         assert self.request("/",auth=False)[0]==403
@@ -70,19 +77,19 @@ class Session:
         assert self.p.wait(timeout=5)==0
 
 def run(h,*args,accepted=True):
-    v=sp.run([*prefix,exe,*args],env=launch(h),cwd=h,capture_output=True,text=True)
+    v=sp.run([*prefix,exe,*opts,*args],env=launch(h),cwd=h,capture_output=True,text=True)
     assert (v.returncode==0)==accepted,(v.stdout,v.stderr)
     return v.stdout.strip()
 
 def blank(home):
-    root=home/"Library/Application Support/Shijindu"
+    root=home/storage
     with closing(sqlite3.connect((root/"library.sqlite3").as_uri()+"?mode=ro",uri=True)) as cx:
         tables={t for t, in cx.execute("select name from sqlite_master where type='table'")}
         assert tables=={"items","events","requests","coverage","refs","ref_events","reviews","sqlite_sequence","meta"}
         for t in tables-{"meta"}:
             assert not cx.execute("select 1 from "+t).fetchone(),t
         assert dict(cx.execute("select * from meta"))=={"schema":"1","demo":"false"}
-    assert set(f.name for f in root.iterdir()) <= {"library.sqlite3","library.sqlite3-shm","library.sqlite3-wal"}
+    assert set(f.name for f in root.iterdir()) <= {"instance.lock","library.sqlite3","library.sqlite3-shm","library.sqlite3-wal"}
     print("zero rows in 8 tables; only schema and demo=false in meta")
 def check(home):
     home.mkdir()
@@ -168,12 +175,16 @@ def transfer_checks(root):
     run(home,"rules",project,plan())
     assert agent.read_text()=="改动后的规则"
     agent.unlink()
-    agent.symlink_to(folder/"elsewhere")
+    if win:
+        (folder/"elsewhere").write_text("test")
+        os.link(folder/"elsewhere",agent)
+    else:
+        agent.symlink_to(folder/"elsewhere")
     run(home,"preview",project,accepted=False)
-    assert not (folder/"elsewhere").exists()
+    assert (folder/"elsewhere").read_text()=="test" if win else not (folder/"elsewhere").exists()
     print("guide persistence and rule preview, conflict, rollback, symlink checks OK")
     a.api("/records",dict(action="capture",kind="need",text="跨机迁移",project=project))
-    files=home/"Library/Application Support/Shijindu/files"
+    files=home/storage/"files"
     files.mkdir()
     (files/"附件.txt").write_text("本机附件")
     txt=root/"阅读.txt"
@@ -200,7 +211,7 @@ def transfer_checks(root):
     assert state["items"][0]["original"]=="跨机迁移"
     assert state["projects"][0]["relink"] and not state["projects"][0]["enabled"]
     assert not (dest/".codex").exists()
-    data=dest/"Library/Application Support/Shijindu"
+    data=dest/storage
     assert (data/"files/附件.txt").read_text()=="本机附件"
     previous=next((data/"恢复前备份").glob("*.sjbackup"))
     new=dest/"新的位置"
@@ -311,6 +322,18 @@ def history_only(home):
     assert len(session.api()["projects"])==1
     assert not (project/"AGENTS.md").exists()
     assert (home/".codex/skills/shijindu-progress/SKILL.md").is_file()
+    if win:
+        assert json.loads(run(home,"diagnose"))["Skill 文件"]=="2 / 2"
+        events=json.loads((home/".codex/hooks.json").read_bytes())["hooks"]
+        assert set(events)=={"UserPromptSubmit","PostToolUse","Stop","Interrupt"}
+        for event,group in events.items():
+            hook=sp.run(group[0]["hooks"][0]["command"],cwd=project,env=launch(home),
+                        input=json.dumps(dict(cwd=str(project),hook_event_name=event)).encode(),
+                        capture_output=True,check=True)
+            assert isinstance(json.loads(hook.stdout),dict)
+        run(home,"safety-copy")
+        assert "已校验" in json.loads(run(home,"diagnose"))["本机自动备份"]
+        print("PASS Windows hook processes, Skill and automatic backup")
     run(home,"remove-skill")
     assert not (home/".codex/skills/shijindu-progress/SKILL.md").exists()
     assert not poll("select",ids=[])["groups"]

@@ -95,6 +95,8 @@ def source_kind(meta):
 
 
 def temporary_run(path,kind):
+    if os.name=="nt":
+        return kind=="command" and Path(path).is_relative_to(tempfile.gettempdir())
     return kind=="command" and any(Path(path).is_relative_to(d)
         for d in ("/tmp","/private/tmp","/var/folders","/private/var/folders"))
 
@@ -291,6 +293,11 @@ class History:
             base = root/folder
             if not base.is_dir() or base.is_symlink():
                 continue
+            if os.name=="nt":
+                from .winfiles import sessions
+                for stream,info in sessions(base,fail):
+                    yield stream,info,folder=="archived_sessions"
+                continue
             for _,_,names,fd in os.fwalk(base,onerror=fail,follow_symlinks=False):
                 for name in names:
                     if not name.endswith(".jsonl"):
@@ -331,6 +338,11 @@ class History:
                         sid.encode()
                     except UnicodeError:
                         raise ValueError()
+                    if os.name=="nt":
+                        path=path.removeprefix("\\\\?\\")
+                        if len(Path(path).drive)!=2:
+                            continue
+                        path=str(Path(path))
                     kind = source_kind(meta)
                     if not kind or (not discover and ((kind=="child" and not children) or (kind=="command" and not commands))):
                         continue

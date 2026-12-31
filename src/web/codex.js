@@ -5,7 +5,7 @@ let cxSelection=null, cxChildren=false, cxCommands=false, cxQuery="";
 const sourceNames={dialog:"对话",delegated:"协作会话",child:"子任务",command:"命令运行"};
 let cxProject="", cxStatus="", cxLimit=20, cxTimer, cxPending=false;
 const hasHistory = () => Object.keys(cx.projects).length>0;
-const cxName = key => (cx.projects[key] || "").split("/").pop() || "项目";
+const cxName = key => (cx.projects[key] || "").split(/[\\/]/).pop() || "项目";
 const cxOpen = () => btn("cx-discover","发现本机项目",{style:"primary"});
 const cxBadge = status => tag(status,["受阻","需返工"].includes(status)?"danger":["用户确认","本轮测试通过"].includes(status)?"good":status==="待你确认"||status==="已实现待验证"?"warn":"");
 const cxDesc = "先查看本机 Codex 的项目目录和会话数量。勾选后才整理消息，包含归档会话。";
@@ -30,7 +30,7 @@ function chooseProjects() {
     <div class="actions">${btn("cx-all","全选")}${btn("cx-none","清空选择")}</div>
     <div class="cx-list">${Object.entries(paths).sort((a,b)=>(counts[b[0]]||0)-(counts[a[0]]||0)).map(([key,path])=>
       `<label><input type="checkbox" name="cx-path" value="${key}" ${(cxSelection?cxSelection.has(key):cx.projects[key])?"checked":""}>
-      <span><strong>${esc(path.split("/").pop()||path)}</strong> · ${counts[key]||0} 条会话${cx.choices[key]?.temporary?" · 临时运行":""}
+      <span><strong>${esc(path.split(/[\\/]/).pop()||path)}</strong> · ${counts[key]||0} 条会话${cx.choices[key]?.temporary?" · 临时运行":""}
       <small>${esc(path)}</small></span></label>`).join("")}</div>
     <div class="actions">${Object.keys(paths).length?btn("cx-select","授权并整理所选项目",{style:"primary"}):""}${btn("cx-cancel","取消")}</div></section>`;
 }

@@ -46,7 +46,12 @@ def rule_action(action,key,proof=None):
         with f.open("xb") as stream:
             stream.write(new.encode())
     else:
-        with os.fdopen(os.open(f,os.O_RDWR|os.O_NOFOLLOW),"r+b") as stream:
+        if os.name=="nt":
+            from shijindu.winfiles import open_safe
+            fd=open_safe(path,[f.name],write=True)
+        else:
+            fd=os.open(f,os.O_RDWR|os.O_NOFOLLOW)
+        with os.fdopen(fd,"r+b") as stream:
             if os.fstat(stream.fileno()).st_nlink!=1 or stream.read()!=original:
                 raise Problem("文件已变化。")
             stream.seek(0)

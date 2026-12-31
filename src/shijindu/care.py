@@ -1,10 +1,13 @@
 """Private, bounded safety copies. Never rotate manual exports or restore points."""
 from contextlib import closing
 from datetime import datetime
-import fcntl
+import os
+if os.name=='nt':
+    from .winfiles import lockfile,lock
+else:
+    import fcntl
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -13,7 +16,7 @@ import tempfile
 from .model import Problem
 from .catalog import DATA, DB
 
-VERSION = "2.6.0"
+VERSION = "3.0.0-beta.1" if os.name=="nt" else "2.6.0"
 ARCHIVE = DATA.parent / "Shijindu-Automatic"
 LIMITS = {"daily": 7, "upgrade": 3}
 
@@ -57,11 +60,11 @@ def maintain():
     if DB.is_symlink() or DATA.is_symlink() or ARCHIVE.is_symlink():
         raise Problem("请检查本机数据与备份目录。")
     ARCHIVE.mkdir(mode=0o700,exist_ok=True)
-    fd=os.open(ARCHIVE,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    fd=lockfile(ARCHIVE) if os.name=='nt' else os.open(ARCHIVE,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
-        if os.fstat(fd).st_uid!=os.getuid() or os.fstat(fd).st_mode & 0o077:
+        if os.name!='nt' and (os.fstat(fd).st_uid!=os.getuid() or os.fstat(fd).st_mode & 0o077):
             raise Problem("自动备份目录只允许当前用户访问。")
-        fcntl.flock(fd,fcntl.LOCK_EX)
+        lock(fd, True) if os.name=='nt' else fcntl.flock(fd,fcntl.LOCK_EX)
         doc=read_index()
         today=datetime.now().strftime("%Y%m%d")
         kind="upgrade" if doc.get("version")!=VERSION else "daily"

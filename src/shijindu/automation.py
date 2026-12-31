@@ -1,7 +1,10 @@
 """Local checkpoints for the opt-in history queue. Never persist the input rows."""
-import fcntl
-import json
 import os
+if os.name=='nt':
+    from .winfiles import lockfile,lock
+else:
+    import fcntl
+import json
 import tempfile
 import threading
 import time
@@ -52,9 +55,9 @@ class Automation:
         self.changes = 0
         if manual is not None:
             # Only one running desktop service may change scope or dispatch work.
-            fd = os.open(self.file.parent,os.O_RDONLY)
+            fd = lockfile(self.file.parent) if os.name=='nt' else os.open(self.file.parent,os.O_RDONLY)
             try:
-                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                lock(fd,False) if os.name=='nt' else fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 self.owner = fd
             except OSError:
                 os.close(fd)

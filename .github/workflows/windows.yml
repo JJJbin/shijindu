@@ -1,0 +1,30 @@
+name: Windows Beta
+on:
+  push:
+    branches: [windows-beta]
+    tags: ['windows-v*-beta.*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact source
+        shell: pwsh
+        run: |
+          curl.exe --retry 3 -fsSL "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/tarball/$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/src.tgz"
+          if ($LASTEXITCODE) { throw "Download failed" }
+          tar -xzf "$env:RUNNER_TEMP/src.tgz" --strip-components 1
+      - name: Test embedded runtime
+        shell: pwsh
+        run: |
+          $env:PYTHONUTF8='1'
+          python -B portable/privacy_check.py
+          if ($LASTEXITCODE) { throw "Private information detected" }
+          ./windows/runtime.ps1
+          python -X utf8 -B -u portable/verify.py .local/win 2>&1 | Tee-Object "$env:RUNNER_TEMP/check.log"
+          if ($LASTEXITCODE) {
+            Get-Content "$env:RUNNER_TEMP/check.log" -Tail 22 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Runtime checks failed"
+          }

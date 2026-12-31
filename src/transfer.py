@@ -1,7 +1,7 @@
 """Portable data only. Folder grants and Codex settings never transfer."""
 from contextlib import closing
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import hashlib
 import json
 import os
@@ -126,7 +126,7 @@ def populate(cx,tables):
         raise Problem("只支持单机版正式个人库。")
     folders=meta(cx,"folders",{})
     for ident,v in folders.items():
-        if not isinstance(v.get("label"),str) or not isinstance(v.get("index"),bool) or not Path(v["path"]).is_absolute():
+        if not isinstance(v.get("label"),str) or not isinstance(v.get("index"),bool) or not any(cls(v["path"]).is_absolute() for cls in (PurePosixPath,PureWindowsPath)):
             raise Problem("项目元数据异常。")
         v.update(enabled=False,relink=True)
     put_meta(cx,"folders",folders)

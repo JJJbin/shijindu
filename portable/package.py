@@ -2,6 +2,8 @@
 from pathlib import Path
 import hashlib
 import plistlib
+import sys
+windows = sys.platform=="win32"
 
 # Only the two reviewed, generic instructions may enter the application.
 approved = {"shijindu-lessons":"ee8fbae9805906b8f748a34be62c9d1f68b755c320841f9b39326e1fa25af5fa",
@@ -16,7 +18,9 @@ for name,digest in approved.items():
 import shutil
 
 app = Path(".local/distribution/stage/拾进度.app/Contents")
-res = app / "Resources"
+res = Path(".local/win/runtime") if windows else app / "Resources"
+if windows:
+    files.append("shijindu/winfiles.py")
 files = ["skills/shijindu-lessons/SKILL.md","skills/shijindu-progress/SKILL.md", "desktop.py", "rules.py", "transfer.py"]
 files += ["shijindu/" + name + ".py" for name in
           ("__init__", "catalog", "db", "care", "mcp", "worker", "model", "server", "sources", "history", "digest", "lessons", "inference", "automation", "results")]
@@ -31,6 +35,8 @@ for name in files:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, target)
 shutil.copyfile("LICENSE.md",res/"MIT-LICENSE.txt")
+if windows:
+    sys.exit(0)
 shutil.copyfile(".local/mac/App.icns",res/"App.icns")
 (app/"Info.plist").write_bytes(plistlib.dumps(dict(
     CFBundleName="拾进度",CFBundleDisplayName="拾进度",

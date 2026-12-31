@@ -4,7 +4,9 @@ import json
 import sqlite3
 from contextlib import closing
 
-DATA = Path.home() / "Library/Application Support/Shijindu"
+import os
+DATA = (Path(os.environ["LOCALAPPDATA"])/"Shijindu" if os.name=="nt" else
+        Path.home() / "Library/Application Support/Shijindu")
 DB = DATA / "library.sqlite3"
 
 

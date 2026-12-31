@@ -23,7 +23,7 @@ PRIVATE = re.compile(r"(?i)https?://\S+|[\w.+-]+@[\w.-]+|(?:~?/Users/|~/|/privat
 
 
 def redact(value):
-    return PRIVATE.sub("[已遮盖]", clean(value))
+    return PRIVATE.sub("[已遮盖]", re.sub(r"(?i)(?:[a-z]:[\\/]|\\\\)[^\r\n]+","[已遮盖]",clean(value)))
 
 
 def executable():
@@ -32,6 +32,12 @@ def executable():
              "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
              "/opt/homebrew/bin/codex", "/usr/local/bin/codex", home/".local/bin/codex",
              home/"Applications/Codex.app/Contents/Resources/codex"]
+    if os.name=="nt":
+        import shutil
+        paths=[shutil.which("codex.exe") or "",home/"AppData/Local/Programs/Codex/resources/codex.exe"]
+        npm=home/"AppData/Roaming/npm/node_modules/@openai/codex"
+        for base in (npm,npm/"node_modules/@openai/codex-win32-x64"):
+            paths.append(base/"vendor/x86_64-pc-windows-msvc/codex/codex.exe")
     for name in paths:
         path = Path(name)
         if path.is_file() and os.access(path, os.X_OK):
@@ -77,6 +83,9 @@ refs 只能使用以下数据中 id 的整数。不得提及原始标识或隐�
 def stop_process(process):
     if process and process.poll() is None:
         try:
+            if os.name=='nt':
+                process.kill()
+                return
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
@@ -93,11 +102,14 @@ def invoke(rows, register):
         for name in "shell_tool unified_exec plugins hooks computer_use image_generation shell_snapshot".split():
             args.extend(["-c", "features."+name+"=false"])
         env = dict(HOME=str(Path.home()), PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+        if os.name=="nt":
+            env.update({k:os.environ[k] for k in ("USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","SYSTEMROOT","PATH") if k in os.environ})
         if os.environ.get("CODEX_HOME"):
             env["CODEX_HOME"] = os.environ["CODEX_HOME"]
         payload = prompt(rows).encode()
         with subprocess.Popen(args+["-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              cwd=folder, env=env, start_new_session=True) as process:
+                              cwd=folder, env=env, start_new_session=os.name!='nt',
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as process:
             if not register(process):
                 stop_process(process)
                 raise Problem("已停止整理。")

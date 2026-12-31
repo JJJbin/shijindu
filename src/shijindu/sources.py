@@ -48,6 +48,8 @@ def path_parts(value):
             or any(part in (".", "..") or part.startswith(".") for part in value.split("/"))
             or str(path) != value or any(part.casefold() in {"node_modules", "vendor"} for part in path.parts)):
         raise ValueError("目录或引用超出已登记的读取范围")
+    if os.name=="nt" and any(os.path.isreserved(p) or ":" in p for p in path.parts):
+        raise ValueError("保留路径")
     return path.parts
 
 def open_directory(root, parts):
@@ -65,6 +67,13 @@ def open_directory(root, parts):
 
 def archive_years(root, folder):
     # List year names only. Probe exact known IDs, never list archived cards.
+    if os.name=="nt":
+        from .winfiles import local
+        archive=local(Path(root).joinpath(*path_parts(folder + "/archive")))
+        years=sorted(n for n in os.listdir(archive) if re.fullmatch(r"[0-9]{4}",n))
+        if len(years)>100:
+            raise ValueError("归档年份超出范围")
+        return years
     fd = open_directory(root, path_parts(folder + "/archive"))
     try:
         years = sorted(name for name in os.listdir(fd) if re.fullmatch(r"[0-9]{4}", name))
@@ -77,9 +86,13 @@ def archive_years(root, folder):
 def read_at(root, relative, limit=2_000_000, binary=False, excerpt=False, tail=False):
     """Open a named regular file beneath root without following symlinks."""
     parts = path_parts(relative)
-    fd = open_directory(root, parts[:-1])
+    fd = None if os.name=='nt' else open_directory(root, parts[:-1])
     try:
-        handle = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        if fd is None:
+            from .winfiles import open_safe
+            handle=open_safe(root,parts)
+        else:
+            handle = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         with os.fdopen(handle, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or (not excerpt and info.st_size > limit):
@@ -97,7 +110,8 @@ def read_at(root, relative, limit=2_000_000, binary=False, excerpt=False, tail=F
         decoded = data if binary else data.decode("utf-8", errors="ignore" if excerpt else "strict")
         return decoded, hashlib.sha256(data).hexdigest()
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 def source_rows(value):
     """Read a tasks list containing JSON rows or plain mappings."""

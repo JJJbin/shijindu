@@ -385,7 +385,7 @@ function projectName(project) {
     <input type="hidden" name="project" value="${esc(project.id)}">
     ${fieldLabel("label","业务名称",project.label,{max:80})}
     ${fieldLabel("aliases","另加搜索别名",project.custom_aliases || "",{max:500})}
-    ${helper("显示名称和搜索别名只在这台 Mac 上生效。")}`,"保存名称"));
+    ${helper("显示名称和搜索别名只在这台电脑 上生效。")}`,"保存名称"));
 }
 
 function problem(form, message, button = "") {
@@ -908,9 +908,9 @@ window.showHealth = info => {
     return `<div class="care-row"><span>${esc(name)}</span><b class="${issue?"care-alert":""}">${esc(value)}</b></div>`;
   }).join("");
   popup("运行自检",`<div class="care-grid">${rows}</div>
-    ${helper("RSS 含共享内存，不含系统 WebKit 进程。钩子是否受信任、Codex 是否已登录，请以 Codex 显示为准。")}
+    ${helper("RSS 含共享内存，不含浏览器进程。钩子是否受信任、Codex 是否已登录，请以 Codex 显示为准。")}
     <div class="actions">${btn("health","重新检查")}${btn("health-projects","查看项目")}${btn("health-queue","查看整理进度")}</div>
-    <h3>后台与启动</h3>${helper("只处理已授权项目。开启后台后，关闭窗口仍会继续整理，按 ⌘Q 可完全退出。")}
+    <h3>后台与启动</h3>${helper("只处理已授权项目。开启后台后，关闭窗口仍会继续整理，可从应用菜单完全退出。")}
     <div class="actions">${btn("background",info["关闭窗口后"]==="继续运行"?"关闭后台运行":"开启后台运行",{style:"secondary"})}
     ${btn("login",info["登录时启动"]==="已开启"?"取消登录启动":"登录时启动",{style:"secondary"})}</div>
     <h3>接入与恢复</h3>${helper("修复接入前会列出目录，请核对权限。自动备份仅保存在本机，未加密。")}

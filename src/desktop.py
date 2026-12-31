@@ -15,7 +15,11 @@ from shijindu.sources import Projects
 
 EXE = Path(__file__).resolve().parents[2] / "MacOS/ProgressHost"
 CONFIG = Path(os.environ.get("CODEX_HOME") or Path.home()/".codex") / "config.toml"
-ENTRY = {"command":str(EXE),"args":["mcp"]}
+PREFIX=[]
+if os.name=="nt":
+    EXE=Path(sys.executable)
+    PREFIX=["-X","utf8","-B","-m","desktop"]
+ENTRY = {"command":str(EXE),"args":[*PREFIX,"mcp"]}
 
 
 def config():
@@ -39,7 +43,7 @@ def connect():
             raise Problem("已有同名 MCP 配置。为保护原设置，未覆盖。")
         return "本机 MCP 已接入。请在已添加的项目中打开 Codex 新会话。"
     CONFIG.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    addition='\n[mcp_servers.shijindu]\ncommand = '+json.dumps(str(EXE),ensure_ascii=False)+'\nargs = ["mcp"]\n'
+    addition='\n[mcp_servers.shijindu]\ncommand = '+json.dumps(str(EXE),ensure_ascii=False)+'\nargs = '+json.dumps(ENTRY['args'])+'\n'
     after=before+addition.encode()
     if tomllib.loads(after.decode())["mcp_servers"]["shijindu"]!=ENTRY:
         raise Problem("未通过配置检查。")
@@ -60,6 +64,9 @@ def connect():
 
 
 def add(lib, location, index, bind=None):
+    if os.name=="nt":
+        from shijindu.winfiles import local
+        local(Path(location))
     path=Path(location).resolve(strict=True)
     if not path.is_dir() or Path.home().is_relative_to(path) or path.is_relative_to(DATA) or "\n" in str(path):
         raise Problem("请选择具体项目文件夹。")
@@ -67,7 +74,7 @@ def add(lib, location, index, bind=None):
         raise Problem("未找到标准在办索引。可选择仅接收简报。")
     with lib.connect(write=True) as cx:
         records=meta(cx,"folders",{})
-        match=next((k for k,v in records.items() if v["path"]==str(path)),None)
+        match=next((k for k,v in records.items() if Path(v["path"])==path),None)
         if bind and (bind not in records or match and bind!=match):
             raise Problem("目录已关联其他项目，或原项目不存在。")
         key=bind or match or "p-"+fingerprint(str(path))[:20]
@@ -105,7 +112,12 @@ def hook_plan(remove=False):
         if not isinstance(events,list):
             raise Problem("钩子内容无法合并，请检查原配置。")
         cmd=" lesson-before" if name=="UserPromptSubmit" else " lesson-result"
-        event={"hooks":[{"type":"command","command":shlex.quote(str(EXE))+cmd,"timeout":5}]}
+        command=shlex.quote(str(EXE))+cmd
+        if os.name=="nt":
+            if any(ch in str(EXE) for ch in '%!$&^"'+chr(96)):
+                raise Problem("安装目录含不支持的命令字符。")
+            command='"'+str(EXE)+'" '+" ".join(PREFIX)+cmd
+        event={"hooks":[{"type":"command","command":command,"timeout":5}]}
         if name=="Interrupt":
             # Only migrate our exact legacy registration, preserving custom hooks.
             previous=event

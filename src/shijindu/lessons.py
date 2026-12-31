@@ -239,6 +239,10 @@ def proof(cx,owner,path,topic,context):
     try:
         if not root.is_absolute() or root.resolve()!=root:
             return ""
+        if os.name=='nt':
+            from .sources import read_at
+            value=read_at(root,path,limit=262144)[0]
+            return fingerprint(" ".join(value.split())) if topic in value and context in value and valid({"summary":value}) else ""
         fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         for part in parts[:-1]:
             child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
