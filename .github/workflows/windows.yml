@@ -44,3 +44,8 @@ jobs:
         run: |
           trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
           ./windows/build.ps1
+      - name: Test installer, reinstall and uninstall
+        shell: pwsh
+        run: |
+          trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
+          ./windows/install-test.ps1
