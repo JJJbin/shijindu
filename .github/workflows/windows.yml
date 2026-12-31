@@ -34,6 +34,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           python -X utf8 -B -u portable/verify.py .local/win 2>&1 | Tee-Object "$env:RUNNER_TEMP/check.log"
           if ($LASTEXITCODE) {
-            Get-Content "$env:RUNNER_TEMP/check.log" -Tail 22 | ForEach-Object { Write-Host "::error::$($_.ToString())" }
+            $log = Get-Content "$env:RUNNER_TEMP/check.log" -Tail 20
+            Write-Host "::error::$($log -join ' | ')"
             throw "Runtime checks failed"
           }

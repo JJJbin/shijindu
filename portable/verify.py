@@ -343,7 +343,7 @@ def history_only(home):
 
 
 before=digest()
-with tempfile.TemporaryDirectory() as temp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=win) as temp:
     history_only(Path(temp).resolve()/"no-settings")
     root=Path(temp).resolve()
     transfer_checks(root)
