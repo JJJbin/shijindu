@@ -22,6 +22,14 @@ Get-ChildItem '.local/win' -Recurse -File | ForEach-Object {
 $log=python -X utf8 -B -u portable/verify.py "$app" 2>&1
 if ($LASTEXITCODE) {throw ($log -join ' | ')}
 $log
+$log=python -X utf8 -B -u windows/codex-check.py "$app" 2>&1
+if ($LASTEXITCODE) {throw ($log -join " | ")}
+$log
+$desk=Start-Process "$app\Shijindu.exe" -PassThru
+Start-Sleep 8
+$desk.Refresh()
+if ($desk.HasExited -or !$desk.Responding -or !$desk.MainWindowHandle) { throw 'Installed window unavailable' }
+if (!$desk.CloseMainWindow() -or !$desk.WaitForExit(12000)) { throw 'Installed app failed to close' }
 $marker=Join-Path $env:LOCALAPPDATA 'Shijindu\retention-test.txt'
 New-Item -Type File -Force -Path $marker | Out-Null
 Install-Sample
