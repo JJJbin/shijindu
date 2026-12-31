@@ -1,0 +1,51 @@
+name: macOS Release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Fetch tagged source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" -o "$RUNNER_TEMP/source.tgz"
+          tar -xzf "$RUNNER_TEMP/source.tgz" --strip-components 1
+      - name: Test and build universal app
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info >= (3,11)'
+          python3 -B portable/privacy_check.py
+          python3 -B -m unittest discover -s tests
+          bash portable/build.sh
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' '.local/distribution/stage/拾进度.app/Contents/Info.plist')
+          test "v$version" = "$GITHUB_REF_NAME"
+          bash portable/image.sh
+          bash portable/install-test.sh
+          python3 -B portable/verify.py "$(cat .local/distribution/installation)/new/Applications/拾进度.app"
+          cd dist
+          shasum -a 256 -c "拾进度-$version-universal.dmg.sha256"
+          file="Shijindu-$version-universal.dmg"
+          cp "拾进度-$version-universal.dmg" "$file"
+          shasum -a 256 "$file" > "$file.sha256"
+      - name: Publish verified disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          file="Shijindu-${tag#v}-universal.dmg"
+          cd dist
+          shasum -a 256 -c "$file.sha256"
+          gh release create "$tag" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "拾进度 ${tag#v}" --notes "macOS 13 及以上，支持 Apple 芯片和 Intel，无需安装 Python。请下载 DMG。此版本未经 Apple Developer ID 签名和公证，首次打开请参阅[安装指南]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/GUIDE.txt)。[版本记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/CHANGELOG.md)"

@@ -6,7 +6,7 @@
 
 **macOS 13+ · Apple 芯片和 Intel · 本机存储 · 可独立使用**
 
-安装包发布后，可在 本仓库的 **Releases** 下载 `.dmg`。如果页面为空，说明尚无公开安装包。无需另装 Python 或 Git。试用版未经 Apple Developer ID 签名和公证，首次打开可能被系统拦截。请先看[安装说明](GUIDE.txt)。
+[下载最新版 Mac 安装包](https://github.com/JJJbin/shijindu/releases/latest)，请选择以 `.dmg` 结尾的文件。无需另装 Python 或 Git。试用版未经 Apple Developer ID 签名和公证，首次打开可能被系统拦截。请先看[安装说明](GUIDE.txt)。
 
 ## 一件事，分给两个项目做
 

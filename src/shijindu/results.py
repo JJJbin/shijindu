@@ -37,8 +37,8 @@ def parse(event):
     if event.get("tool_name")!="Bash":
         return None
     cmd=event["tool_input"]["command"].strip()
-    runner=RUN.match(cmd)
-    if not runner or re.search(r"[;&|<>$\x60\n\r\\]|--collect-only|--list|--dry-run|--help|--version|--no-run|--working-directory|--chdir",cmd):
+    test_command=RUN.match(cmd)
+    if not test_command or re.search(r"[;&|<>$\x60\n\r\\]|--collect-only|--list|--dry-run|--help|--version|--no-run|--working-directory|--chdir",cmd):
         return None
     response=event.get("tool_response")
     code,text=unpack(response)
@@ -51,7 +51,7 @@ def parse(event):
     if (code is None and not summary_only) or not text or BAD.search(re.sub(r"(?m)^# skipped 0$","",text)):
         return None
     text=ESCAPE.sub("",text).strip()
-    name=runner[1] or runner[2]
+    name=test_command[1] or test_command[2]
     if name=="pytest":
         ok=re.search(r"(?m)^=*\s*[1-9]\d* passed(?:, \d+ warnings?)? in [^\n=]+?=*\s*\Z",text)
         fail=re.search(r"(?m)^=*\s*[1-9]\d* failed\b[^\n]*\Z",text)
