@@ -15,5 +15,5 @@ Copy-Item .local/webview/lib/net462/Microsoft.Web.WebView2.Core.dll $app
 Copy-Item .local/webview/lib/net462/Microsoft.Web.WebView2.WinForms.dll $app
 Copy-Item .local/webview/runtimes/win-x64/native/WebView2Loader.dll $app
 Copy-Item .local/webview/LICENSE.txt "$app/WebView2-LICENSE.txt"
-python -X utf8 -B portable/package.py
-if ($LASTEXITCODE) { throw 'Packaging failed' }
+python -X utf8 -B portable/package.py 2> "$env:RUNNER_TEMP/package.log"
+if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/package.log" | ForEach-Object { Write-Host "::error::$($_.ToString())" }; throw "Packaging failed" }

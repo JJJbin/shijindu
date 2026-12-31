@@ -19,12 +19,12 @@ import shutil
 
 app = Path(".local/distribution/stage/拾进度.app/Contents")
 res = Path(".local/win/runtime") if windows else app / "Resources"
-if windows:
-    files.append("shijindu/winfiles.py")
 files = ["skills/shijindu-lessons/SKILL.md","skills/shijindu-progress/SKILL.md", "desktop.py", "rules.py", "transfer.py"]
 files += ["shijindu/" + name + ".py" for name in
           ("__init__", "catalog", "db", "care", "mcp", "worker", "model", "server", "sources", "history", "digest", "lessons", "inference", "automation", "results")]
 files += ["web/" + name for name in ("app.js", "codex.js", "digest.js", "interactions.js", "index.html", "style.css")]
+if windows:
+    files.append("shijindu/winfiles.py")
 for name in files:
     src = Path("src") / name
     if src.resolve() != src.absolute():
