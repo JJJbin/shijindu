@@ -19,12 +19,21 @@ jobs:
       - name: Test embedded runtime
         shell: pwsh
         run: |
+          trap { Write-Host "::error::$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; exit 1 }
           $env:PYTHONUTF8='1'
           python -B portable/privacy_check.py
           if ($LASTEXITCODE) { throw "Private information detected" }
+      - name: Bundle dependencies
+        shell: pwsh
+        run: |
+          trap { Write-Host "::error::$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; exit 1 }
           ./windows/runtime.ps1
+      - name: Verify runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
           python -X utf8 -B -u portable/verify.py .local/win 2>&1 | Tee-Object "$env:RUNNER_TEMP/check.log"
           if ($LASTEXITCODE) {
-            Get-Content "$env:RUNNER_TEMP/check.log" -Tail 22 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content "$env:RUNNER_TEMP/check.log" -Tail 22 | ForEach-Object { Write-Host "::error::$($_.ToString())" }
             throw "Runtime checks failed"
           }
