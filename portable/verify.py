@@ -265,6 +265,12 @@ def history_only(home):
     sample.write_text(entry("session_meta",id="01",cwd=str(project))+
                       entry("event_msg",type="user_message",message="检查新的示例表单")+
                       entry("event_msg",type="agent_message",message="正在准备"))
+    if win:
+        # Elevated CI users may otherwise create fixtures owned by the Administrators group.
+        sp.run(["icacls",str(sample),"/setowner",os.environ["USERNAME"]],check=True)
+        sys.path.insert(0,str(app/"runtime/code"))
+        from shijindu.winfiles import open_safe
+        os.close(open_safe(folder,[sample.name],personal=True))
     baseline=sample.read_bytes()
     session=Session(home)
     session.api()
@@ -279,6 +285,7 @@ def history_only(home):
     assert not poll("poll")["choices"]
     listed=poll("discover")
     assert "表单" not in str(listed)
+    assert listed["choices"],(listed["stats"],listed["error"])
     key,=listed["choices"]
     approved=poll("select",ids=[key])
     assert approved["groups"][0]["entries"][0]["status"]=="进行中"

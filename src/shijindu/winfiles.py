@@ -74,7 +74,7 @@ def sessions(base,fail):
 def lockfile(folder):
     p=local(folder)/"instance.lock"
     if p.exists():
-        return open_safe(folder,[p.name],write=True,personal=True)
+        return open_safe(folder,[p.name],write=True)
     return os.open(p,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_BINARY,0o600)
 
 def lock(fd,wait):

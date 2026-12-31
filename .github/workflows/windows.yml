@@ -38,3 +38,9 @@ jobs:
             Write-Host "::error::$($log -join ' | ')"
             throw "Runtime checks failed"
           }
+      - name: Compile and exercise desktop window
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
+          ./windows/build.ps1
