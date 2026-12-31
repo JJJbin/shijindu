@@ -102,3 +102,17 @@ test_results.py 覆盖匹配、重复、终止、范围撤销和运行器格式�
 公开仓库推送与应用版本一致的正式标签（如 `v2.6.0`）后，GitHub Actions 在 macOS 上从该提交的源码构建。普通分支推送不发布。发布前先更新版本号和变更记录。流程运行隐私检查、单测、双架构构建、挂载安装和隔离用户验证，通过后才用 GitHub 临时令牌创建 Release。仅附加通用 DMG 和对应的 SHA-256 校验文件。云端重新构建的镜像可能与本地镜像字节不同，请用同一次发布的校验文件验证。
 
 窗口交互和真实 Codex 接入仍在本机验收。工作流不使用个人配置或 Apple 开发者证书。
+
+## Windows x64 测试版
+
+Windows 分支和标签使用独立的 [Windows Beta 工作流](.github/workflows/windows.yml)。测试分支只验证，不发布。与安装程序版本一致的 windows-v 开头的 Beta 标签通过验收后创建 GitHub 预发布，保持 Mac 的 Latest 不变。
+
+构建使用 GitHub 托管 Windows 2025、PowerShell 7、.NET Framework、WebView2、Inno Setup 6 和 Python 3.12+。下载的 Python 嵌入包及 WebView2 SDK 固定版本并校验哈希。可在独立虚拟机的干净源码根目录设置 RUNNER_TEMP 为新的临时文件夹，执行以下命令。
+
+~~~powershell
+./windows/runtime.ps1
+python -X utf8 -B portable/verify.py .local/win
+pwsh -File windows/build.ps1
+~~~
+
+安装卸载脚本仅供一次性 GitHub 虚拟机，会使用当前用户的标准安装位置。真实 Codex CLI 集成测试使用临时目录，无账号、无模型回合，不读取本机项目。安装包不包含测试程序、测试数据或 Codex CLI。完整 Win10/11 桌面兼容性、系统登录和模型效果还需实机反馈。

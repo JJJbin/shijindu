@@ -1,3 +1,4 @@
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Use only a disposable GitHub-hosted VM' }
 $ErrorActionPreference='Stop'
 $compiler=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
 if (!(Test-Path $compiler)) {

@@ -4,7 +4,7 @@ on:
     branches: [windows-beta]
     tags: ['windows-v*-beta.*']
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-2025
@@ -16,7 +16,7 @@ jobs:
           curl.exe --retry 3 -fsSL "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/tarball/$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/src.tgz"
           if ($LASTEXITCODE) { throw "Download failed" }
           tar -xzf "$env:RUNNER_TEMP/src.tgz" --strip-components 1
-      - name: Test embedded runtime
+      - name: Check source privacy
         shell: pwsh
         run: |
           trap { Write-Host "::error::$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; exit 1 }
@@ -39,7 +39,6 @@ jobs:
             throw "Runtime checks failed"
           }
       - name: Compile and exercise desktop window
-        if: success() || failure()
         shell: pwsh
         run: |
           trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
@@ -49,3 +48,20 @@ jobs:
         run: |
           trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
           ./windows/install-test.ps1
+      - name: Publish Windows prerelease only
+        if: startsWith(github.ref, 'refs/tags/windows-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag=$env:GITHUB_REF_NAME
+          if ($tag -notmatch '^windows-v([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+)$') { throw 'Unexpected version' }
+          $version=$Matches[1]
+          $file="Shijindu-$version-windows-x64.exe"
+          if (!(Select-String -Quiet -SimpleMatch "AppVersion=$version" windows/setup.iss)) { throw 'Version mismatch' }
+          Set-Location dist
+          $hash=(Get-FileHash $file).Hash.ToLowerInvariant()
+          if ((Get-Content "$file.sha256" -Raw).Trim() -cne "$hash  $file") { throw 'Checksum mismatch' }
+          $repo=$env:GITHUB_REPOSITORY
+          $notes="Windows 10/11 x64 公开测试。下载 EXE 即可安装，无需单独安装 Python。需要 Microsoft Edge WebView2。程序尚未签名，请核对校验值。已在云端 Windows Server 验证，尚未在实体机上验证。仅支持本机目录。请勿在公开反馈中附上原始日志、路径或私人资料。[安装说明](https://github.com/$repo/blob/$tag/windows/GUIDE.md) · [提交反馈](https://github.com/$repo/issues/new?template=windows-beta.md)"
+          gh release create "$tag" "$file" "$file.sha256" --repo "$repo" --verify-tag --prerelease --latest=false --title "拾进度 Windows $version" --notes "$notes"

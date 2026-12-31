@@ -2,11 +2,16 @@
 
 **交给 AI 的事，做到哪了？哪些还等我决定？上次交付的文件在哪？**
 
-拾进度 2.6.0 帮你在 Mac 上找回 Codex 的工作进展。即使从没写过任务卡，也能从本机会话开始。它把你最初提出的需求、多个项目的最新简报和保存的成果放在一个工作台里。尤其适合同时跟进几个 Codex 项目的产品、运营、设计和开发人员。
+拾进度帮你在自己的电脑上找回 Codex 的工作进展。即使从没写过任务卡，也能从本机会话开始。它把你最初提出的需求、多个项目的最新简报和保存的成果放在一个工作台里。尤其适合同时跟进几个 Codex 项目的产品、运营、设计和开发人员。
 
-**macOS 13+ · Apple 芯片和 Intel · 本机存储 · 可独立使用**
+**数据保存在本机，可独立使用，无需另装 Python。**
 
-[下载最新版 Mac 安装包](https://github.com/JJJbin/shijindu/releases/latest)，请选择以 `.dmg` 结尾的文件。无需另装 Python 或 Git。试用版未经 Apple Developer ID 签名和公证，首次打开可能被系统拦截。请先看[安装说明](GUIDE.txt)。
+| 选择版本 | 下载与说明 |
+| --- | --- |
+| Mac 正式版，macOS 13+，Apple 芯片和 Intel | [下载 DMG](https://github.com/JJJbin/shijindu/releases/latest) · [安装指南](GUIDE.txt) |
+| Windows 公开测试版，Windows 10/11 x64 | [下载 EXE](https://github.com/JJJbin/shijindu/releases/tag/windows-v3.0.0-beta.1) · [安装指南](windows/GUIDE.md) · [反馈问题](https://github.com/JJJbin/shijindu/issues/new?template=windows-beta.md) |
+
+Mac 版未经 Apple Developer ID 签名和公证。Windows 版尚未签名，需 Microsoft Edge WebView2 运行时。请从对应版本下载并核对 SHA-256。Windows 版在 GitHub 的 Windows Server 虚拟机上测试，实体电脑上的显示缩放、系统策略和不同 Codex 版本仍需反馈。当前支持 Windows 本机目录，暂不接入 WSL 和网络目录。
 
 ## 一件事，分给两个项目做
 
@@ -30,7 +35,7 @@
 - **保留最初的问题。** 先记下原话，值得继续跟进时再整理成需求。验收时可以对照当初想解决的问题，判断还缺什么。
 - **少追问几次进度。** 接入 Codex 后，AI 助手可以在阶段完成或遇到阻塞时提交简报。切回拾进度就能看到已提交的变化，无需逐个翻聊天记录。
 - **找得到交付依据。** 简报可以注明证据位置和下一步。你还可以给需求补充结论、文件和链接，周报时从「日周回顾」查看这一周的变化。
-- **沿用现有工作方式。** 你选择哪些项目可以接入。兼容的任务卡可授权只读，个人跟进记录留在自己的 Mac。只想记事和整理成果，也可以完全不用 Codex。
+- **沿用现有工作方式。** 你选择哪些项目可以接入。兼容的任务卡可授权只读，个人跟进记录留在自己的电脑。只想记事和整理成果，也可以完全不用 Codex。
 
 ## 第一次打开
 
