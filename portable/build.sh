@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source portable/build-lock.sh
+python3 -B portable/privacy_check.py
 d=.local/distribution
 app="$d/stage/拾进度.app"
 c="$app/Contents"

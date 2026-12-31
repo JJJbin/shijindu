@@ -40,7 +40,7 @@ final class ReleaseLookup: NSObject, URLSessionTaskDelegate, @unchecked Sendable
 }
 extension Progress {
     @objc func checkUpdate(_ item:NSMenuItem){
-        let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.0.0"
+        let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.6.0"
         let panel=NSAlert()
         panel.messageText="拾进度 "+current+" · 检查更新"
         panel.informativeText="请粘贴可信的拾进度 GitHub 公开仓库首页地址。点击检查后将向 GitHub 查询该仓库的最新正式版，不发送个人记录或项目配置。"

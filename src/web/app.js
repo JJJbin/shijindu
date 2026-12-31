@@ -20,8 +20,13 @@ const routeNow = () => {
 };
 const target = (page, id = "") => "#" + page + (id ? "/" + encodeURIComponent(id) : "");
 const href = (page, id, text) => `<a class="button" href="${target(page,id)}">${esc(text)}</a>`;
+const actionIcons={health:"pulse",copies:"folder",background:"settings",login:"settings",capture:"plus",folder:"plus",setup:"link",connect:"link","cx-bridge":"link",backup:"save",
+  "cx-discover":"folder","home-refresh":"sync","home-manage":"settings","cx-settings":"settings",
+  "cx-refresh":"sync",refresh:"sync",copy:"copy","copy-path":"copy","cx-assist":"copy","cx-note":"plus",
+  "cx-review-preview":"spark","cx-queue-plan":"spark","cx-project-open":"talk",edit:"pen","project-name":"pen",
+  scope:"settings","save-review":"book",relink:"folder",rules:"note"};
 const btn = (action, text, { id = "", style = "", extra = "" } = {}) =>
-  `<button type="button" class="${esc(style)}" data-action="${esc(action)}" data-id="${esc(id)}" ${extra}>${esc(text)}</button>`;
+  `<button type="button" class="${esc(style)}" data-action="${esc(action)}" data-id="${esc(id)}" ${extra}>${actionIcons[action]?hi(actionIcons[action]):""}${action==="dismiss"&&text==="×"?hi("close"):esc(text)}</button>`;
 const C = () => state.data.constants;
 const itemFor = id => state.data.items.find(item => item.id === id);
 const refFor = id => state.data.refs.find(ref => ref.id === id);
@@ -108,6 +113,8 @@ window.progressChange = async (message, value) => {
   await load();
   await autoRefresh(true);
   tell(message);
+  if(message==="已更新入门指引" && state.data.showGuide && !view.querySelector(".welcome"))
+    popup("入门指引",'<div class="home home-options">'+homeWelcome()+'</div>',{wide:true});
 };
 function projectSetup(p) {
   const relink = btn("relink",p.relink ? "重新关联并授权" : "更换目录",{id:p.id,style:p.relink ? "primary":"secondary"});
@@ -116,7 +123,7 @@ function projectSetup(p) {
     ${p.relink ? helper("已保留历史。选定当前电脑上的文件夹后，才能重新读取和调用。") : ""}`;
 }
 function coverageStrip() {
-  const {projects,items,showGuide}=state.data;
+  const {projects}=state.data;
   const active=projects.filter(p=>p.enabled);
   const issues=active.filter(p=>["failed","partial"].includes(p.state));
   const moved=projects.filter(p=>p.relink);
@@ -129,30 +136,16 @@ function coverageStrip() {
   const connect=connected ? tag("MCP 已接入","good") : btn("connect","接入 Codex MCP",{style:"secondary"});
   const setup=btn("setup","连接 Codex 项目",{style:"primary"});
   const add=btn("folder","添加项目",{style:"secondary"});
-  if (!hasHistory() && showGuide && routeNow()[0]==="today" && !moved.length) {
-    const step=(n,done,name,note,action)=>`<div class="starter"><span class="${done?"ready":""}">${done?"✓":n}</span><h3>${name}</h3>${helper(note)}<div>${action}</div></div>`;
-    return `<section class="start-here">
-      <div class="intro-heading"><h2>从一件小事开始</h2>${btn("hide-guide","收起指引",{style:"quiet"})}</div>
-      <div class="start-steps">
-      ${step(1,items.length,"记下第一件事","写下想法，之后可整理成需求。不接入 Codex 也能用。",
-          items.length ? btn("capture","再记一条") : btn("capture","随手记一条",{style:"primary"}))}
-      ${step(2,active.length && connected,"连接自己的 Codex","选择一个项目文件夹，按提示确认。只在本机登记工具，无需手写配置。",setup)}
-      ${step(3,false,"在 Codex 新开会话","在同一目录工作。确认项目规则后，Agent 可以主动汇报后续进展。历史可在 Codex 页另行授权。",active.length ? href("projects","","查看项目") : "")}
-      </div>
-      <div class="actions">${add}${connect}${btn("restore-backup","从旧 Mac 恢复")}${manage}
-      ${active.length ? href("projects","","设置 Agent 规则 →") : helper("项目接入后，可在「各项目」预览 Agent 规则。")}</div>
-      </section>`;
-  }
   return `<section class="intro-box"><div><b>${esc(heading)}</b>${helper(note)}</div>
     <div class="actions">${setup}${add}${connect}${manage}${moved.length ? href("projects","","去关联 →") : ""}</div>
-    <div class="actions">${btn("backup","导出备份")}${btn("restore-backup","恢复或迁移")}${routeNow()[0]==="today" ? btn("show-guide","入门指引") : ""}</div>
+    <div class="actions">${btn("health","运行自检")}${btn("backup","导出备份")}${btn("restore-backup","恢复或迁移")}${routeNow()[0]==="today" ? btn("show-guide","入门指引") : ""}</div>
     ${connected ? "" : helper("接入会在当前用户的 Codex 配置中登记本机工具。项目规则需单独确认。")}</section>`;
 }
 
 function mergedFeed() {
   const groups = new Map();
   for (const change of state.data.feed) {
-    groups.set(change.id, {...change, page:"item"});
+    groups.set(change.id, {...change, changes:[...change.changes], page:"item"});
   }
   for (const change of state.data.ref_feed) {
     const matching = state.data.items.find(item => !item.archived && item.refs.includes(change.id));
@@ -185,59 +178,147 @@ function projectReports(id = "") {
     ${helper(fmt(note.at,true) + " · 依据 " + note.evidence)}</div>`).join(""));
 }
 
-function todayView() {
-  const {items,refs,demo,projects,last_seen,today} = state.data;
-  const actionsNow = items.filter(actionable).sort(urgency);
-  const first = actionsNow[0];
-  const sourceActions = refs.filter(ref => !ref.stale && (["decision","acceptance"].includes(ref.status) ||
-    (ref.follow && ref.follow <= today))).filter(ref => !items.some(item => !item.archived &&
-    ([...item.refs, ...item.steps.flatMap(step => step.refs)]).includes(ref.id)));
-  const remaining = actionsNow.length + sourceActions.length - 1;
-  const focus = first || sourceActions[0];
-  const firstName = first ? actionableName(first) : focus?.status === "decision" ? "等你决定" :
-    focus?.status === "acceptance" ? "等你验收" : "到期跟进";
-  const partial = !demo && (!state.data.scope_saved || projects.some(p => p.enabled && ["partial","pending","failed"].includes(p.state)));
-  const firstPage = first ? "item" : "ref";
-  const hero = focus ? `<section class="card hero"><span class="hero-label">${firstName} · ${remaining + 1} 件可处理</span>
-    <h2>${esc(focus.title)}</h2>${line(focus.summary || focus.goal || focus.next || "打开原记录查看接下来要做什么。")}
-    ${focus.next && focus.next !== focus.summary ? `<p class="dim small">${esc(focus.next)}</p>` : ""}
-    ${actions(`<a class="button primary" href="${target(firstPage,focus.id)}">${focus.state === "decision" ? "看看怎么写" : "查看详情"}</a>`,
-      first ? btn("snooze","稍后再看",{id:first.id}) : "", remaining > 0 ? btn("other-actions","查看其余") : "")}
-    <div id="other-actions" hidden>${actionsNow.filter(item => item.id !== focus.id).map(value => itemRow(value)).join("")}
-    ${sourceActions.filter(ref => ref.id !== focus.id).map(value => refRow(value)).join("")}</div></section>` :
-    `<div class="strip"><span>${partial ? "已读取范围内暂无待决定事项" : "暂无待决定事项"}${actionsNow.length ? "" : " · 可继续查看工作变化"}</span></div>`;
-  const active = items.filter(item => item.kind === "need" && !item.archived && !terminal.has(item.state)
-    && !snoozed(item) && item.state !== "paused" && item.id !== focus?.id).sort(pinSort);
-  const changes = mergedFeed();
-  const distinct = new Set(changes.map(value => value.id));
-  const activeRefs = refs.filter(ref => ref.type === "task" && !ref.stale && ref.id !== focus?.id && distinct.has(ref.id) &&
-    !["closed","paused","unknown","conflict"].includes(ref.status)).sort((a,b) => b.occurred.localeCompare(a.occurred));
-  const renderChange = change => `<div class="feed">
-    <a href="${target(change.page,change.id)}">${esc(change.title)}</a>
-    ${change.changes.slice(-3).reverse().map(entry => `<p>${["risk","failure"].includes(entry.kind) || entry.status === "failed" ?
-      tag(entry.kind === "risk" ? "风险" : "失败","danger") + " " : ""}${esc(short(entry.detail,130))}</p>`).join("")}
-    ${helper(change.changes.at(-1)?.occurred ? "发生 " + fmt(change.changes.at(-1).occurred) +
-      " · 发现 " + fmt(change.discovered,true) + (change.count > 3 ? " · 共 " + change.count + " 条" : "") : fmt(change.discovered,true))}
-    </div>`;
-  const feed = changes.slice(0,3).map(renderChange).join("");
-  const rest = changes.length > 3 ? `<details><summary>其余变化 · ${changes.length - 3} 组</summary>
-    ${changes.slice(3).map(renderChange).join("")}</details>` : "";
-  return title("今天的工作", today, href("review","","查看日周回顾")) + historyBanner() + coverageStrip() +
-    `<div class="columns"><div>${hero}
-    ${section("正在跟进", active.slice(0,5).map(item => itemRow(item,true)).join("") +
-      activeRefs.slice(0,Math.max(0,5-active.length)).map(ref => refRow(ref,true)).join("") ||
-      nothing("还没有要跟进的需求。可以随手记下一句，或到各项目查看原卡。"), href("needs","","全部需求 →"))}
-    </div><aside class="stack">${projectReports()}${section(last_seen ? "上次查看后" : "最近七天的变化",
-      (last_seen ? helper("从 " + fmt(last_seen,true) + " 开始") : "") +
-      (feed || nothing("目前没有新的实质变化。")) + rest,
-      feed ? btn("seen","记为已查看") : "")}
-    ${section("近期成果", renderRecent(), href("results","","全部成果 →"))}</aside></div>`;
+let homeFilter="all", homeLimit=6;
+const homeIcons={
+  folder:'<path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>',
+  search:'<circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/>',
+  plus:'<path d="M5 12h14M12 5v14"/>',
+  pen:'<path d="m5 15 11-11a2.8 2.8 0 0 1 4 4L9 19l-5 1zM14 6l4 4"/>',
+  copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4a1 1 0 0 0-1 1v11h2"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',
+  back:'<path d="M20 12H4m7-7-7 7 7 7"/>',
+  close:'<path d="M6 6l12 12M6 18 18 6"/>',
+  save:'<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
+  link:'<path d="m10 14 4-4m-6 1-3 3a4 4 0 0 0 6 6l3-3m2-4 3-3a4 4 0 0 0-6-6l-3 3"/>',
+  spark:'<path d="m10 3 2.5 7L19 12.5 12.5 15 10 22l-2.5-7L1 12.5 7.5 10zM19 2v6m-3-3h6"/>',
+  talk:'<path d="M20 12a8 8 0 0 1-8 8H4l1.8-3.1A8 8 0 1 1 20 12Z"/><path d="M9 10h6m-6 4h4"/>',
+  note:'<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 8h6m-6 4h6m-6 4h3"/>',
+  pulse:'<path d="M2 12h5l3-8 4 16 3-8h5"/>',
+  check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  book:'<path d="M5 3h14v18l-7-4-7 4z"/>',
+  settings:'<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  right:'<path d="m9 6 6 6-6 6"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18m-14 5h3"/>',
+  sync:'<path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/>'
+};
+const hi=name=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${homeIcons[name]}</svg>`;
+function homeWelcome(){
+  return `<section class="welcome"><div><span class="home-kicker">拾进度 · 本机工作台</span>
+    <h1>从上次停下的地方继续</h1><p>找回散在 Codex 会话里的需求和进度。先看项目列表，再选择允许整理的目录。</p>
+    <div class="actions">${cxOpen()}${btn("capture","先记一件事",{style:"secondary"})}</div></div>
+    <svg class="welcome-art" viewBox="0 0 340 220" aria-hidden="true">
+    <ellipse cx="176" cy="181" rx="114" ry="14" fill="#dcdbf3"/>
+    <path d="M56 79q0-13 13-13h60l21 17h116q14 0 14 14v74H56Z" fill="#8673db"/>
+    <g transform="rotate(-9 155 126)"><rect x="83" y="38" width="145" height="119" rx="12" fill="#fbfaff" stroke="#c7c1ef"/></g>
+    <g transform="rotate(8 182 96)"><rect x="108" y="26" width="145" height="123" rx="12" fill="white" stroke="#d7d0f4"/>
+    <rect x="126" y="47" width="38" height="8" rx="4" fill="#8673db"/><path d="M130 72h99m-99 17h72" stroke="#dfdcef" stroke-width="7" stroke-linecap="round"/></g>
+    <path d="M48 108q-2-10 9-10h92l16 13h123q9 0 7 11l-13 52q-2 11-14 11H76q-13 0-16-12Z" fill="#6952c8"/>
+    <path d="M77 123h50" stroke="#c8bffa" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="254" cy="158" r="34" fill="#a2e3d1" stroke="#f6f4ff" stroke-width="5"/><path d="m240 158 10 10 18-21" stroke="#216858" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m55 31 4 13 13 4-13 4-4 13-4-13-13-4 13-4zm231 11 3 10 10 3-10 3-3 10-3-10-10-3 10-3z" fill="#ecb763"/></svg></section>
+    <div class="welcome-bottom"><h2>其他开始方式</h2>${btn("hide-guide","收起指引",{style:"quiet"})}</div>
+    <div class="welcome-links">${[["setup","talk","连接 Codex 项目","让新会话可以提交进度"],["folder","book","添加项目","选择本地文件夹"],["restore-backup","sync","从旧 Mac 恢复","导入已有的备份文件"]].map(([action,icon,label,desc])=>`<button data-action="${action}"><span>${hi(icon)}</span><div>${label}<small>${desc}</small></div>${hi("right")}</button>`).join("")}</div>`;
+}
+function homeRows(){
+  const {reports=[],projects}=state.data;
+  const paths=new Map(projects.flatMap(p=>(p.paths||[]).map(path=>[path,p.id])));
+  const rows=cx.groups.filter(g=>g.entries.length).map(g=>{
+    const e=g.entries[0], project=paths.get(cx.projects[g.project]);
+    return {key:"c"+g.id,kind:"talk",at:e.time,group:project||"cx:"+g.project,
+      label:project?projectLabel(project):cxName(g.project),name:(e.request?.length>=10?e.request:g.title)||e.request,
+      body:e.answer||e.next,status:e.status,g};
+  });
+  const seen=new Set();
+  for (const n of reports){
+    const key=JSON.stringify([n.project,n.task]);
+    if(seen.has(key))continue;
+    seen.add(key);
+    rows.push({key:"n"+key,kind:"note",group:n.project,label:projectLabel(n.project),name:n.task,body:n.summary,at:n.at,n});
+  }
+  for (const f of mergedFeed()){
+    const record=itemFor(f.id)||refFor(f.id), change=f.changes.at(-1);
+    if(!record)continue;
+    rows.push({key:"f"+f.id,kind:"pulse",group:record.project||"item:"+f.id,label:projectLabel(record.project),name:f.title,body:change?.detail,at:f.discovered,f,
+      status:record.stale?"需核实":change?.kind==="risk"?"风险":change?.kind==="failure"||change?.status==="failed"?"失败":""});
+  }
+  return rows.sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0));
+}
+const homeKinds={all:"按项目",talk:"会话",note:"简报",pulse:"变化"};
+function homeUpdates(rows){
+  const groups=new Map();
+  for(const row of rows){
+    if(homeFilter!=="all" && row.kind!==homeFilter)continue;
+    const key=homeFilter==="all"?row.group:row.key;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  const tabs=Object.entries(homeKinds).map(([id,label])=>btn("home-filter",label,{id,extra:`aria-pressed="${homeFilter===id}"`})).join("");
+  const list=[...groups.values()].slice(0,homeLimit).map(([r,...others])=>{
+    const status=r.status?`<span class="home-status ${["受阻","失败","风险","需核实","待你确认"].includes(r.status)?"attention":""}">${esc(r.status)}</span>`:"";
+    return `<div class="update-row"><button class="update-main" data-action="home-read" data-id="${esc(r.key)}">
+      <span class="home-icon ${r.kind}">${hi(r.kind)}</span>
+      <span class="update-copy"><span class="update-meta"><b>${esc(r.label)}</b><span>${homeKinds[r.kind]}</span>${status}<time>${esc(fmt(r.at,true))}</time></span>
+      <strong>${esc(short(r.name,140))}</strong>${r.body&&r.body!==r.name?`<span class="update-text">${esc(short(r.body,220))}</span>`:""}</span></button>
+      ${others.length?btn("home-group","另有 "+others.length+" 条动态  ›",{id:r.group}):""}</div>`;
+  }).join("");
+  const changes=homeFilter==="pulse"&&groups.size>0;
+  return `<section class="home-panel updates"><div class="panel-head"><h2>最近进展</h2><div class="home-tabs">${tabs}</div></div>
+    ${changes?`<div class="home-caption">${state.data.last_seen?"上次查看后":"最近七天"}${btn("seen","记为已查看")}</div>`:""}
+    ${list||`<div class="home-empty">${hi("pulse")}<p>${cx.running?"正在整理本机会话…":homeFilter==="all"?"暂时没有新进展":"暂无"+homeKinds[homeFilter]+"记录"}</p>${!hasHistory()&&["all","talk"].includes(homeFilter)?cxOpen():href("projects","","查看各项目")}</div>`}
+    ${groups.size>homeLimit?btn("home-more","再看 "+Math.min(6,groups.size-homeLimit)+" 条",{style:"home-more"}):""}</section>`;
+}
+function homeRead(key){
+  const row=homeRows().find(r=>r.key===key);
+  if(!row)return tell("进展已更新，请重新选择。");
+  const {g,n,f}=row;
+  if(f)return jump(f.page,f.id);
+  const content=g?g.entries.map(cxEntry).join("")+actions(btn("cx-note","记为我的需求",{id:g.id}),btn("cx-project-open","查看项目会话",{id:g.project})):
+    line(n.summary)+helper("下一步 · "+n.next)+helper("依据 · "+n.evidence)+href("project",n.project,"查看项目");
+  popup(g?row.label+" · 会话进展":short(row.name,95),g?content:helper(row.label+" · "+fmt(row.at,true))+content);
+}
+function homeSide(rows){
+  const {items,refs,today,projects}=state.data;
+  const personal=items.filter(actionable).sort(urgency);
+  const linked=new Set(items.filter(i=>!i.archived).flatMap(i=>[...i.refs,...i.steps.flatMap(s=>s.refs)]));
+  const actionableRefs=refs.filter(r=>!linked.has(r.id)&&!r.stale&&(["decision","acceptance"].includes(r.status)||r.follow&&r.follow<=today));
+  const pending=[...personal.map(i=>[i,actionableName(i)]),...actionableRefs.map(r=>[r,r.status==="decision"?"等你决定":r.status==="acceptance"?"等你验收":"到期跟进"])];
+  const waiting=rows.filter(r=>r.g&&r.status==="待你确认"&&!r.g.entries[0].archived&&Date.parse(r.at)>=Date.parse(today)-7*86400000);
+  const todo=pending.map(([r,label])=>`<div class="todo"><a href="${target(sourcePage(r.id),r.id)}"><small>${label} · ${esc(projectLabel(r.project))}</small>${esc(r.title)}</a>${itemFor(r.id)?btn("snooze","稍后再看",{id:r.id}):""}</div>`);
+  for(const r of waiting){
+    const request=r.g.entries[0].next || r.body?.split(/[。！？\n]/).find(sentence=>/请.*(确认|选择|决定|验收)/.test(sentence)) || r.name;
+    todo.push(`<button class="todo" data-action="home-read" data-id="${esc(r.key)}"><small>会话待确认 · ${esc(r.label)}</small>${esc(short(request,60))}</button>`);
+  }
+  const partial=projects.some(p=>p.enabled&&["pending","partial","failed"].includes(p.state));
+  const targets=new Set(pending.map(([r])=>r.id));
+  const shown=new Set(rows.filter(r=>r.g).slice(0,homeLimit).map(r=>JSON.stringify([r.group,norm(r.name)])));
+  const follow=[...items.filter(i=>i.kind==="need"&&!i.archived&&!terminal.has(i.state)&&!snoozed(i)&&i.state!=="paused").sort(pinSort),
+    ...refs.filter(r=>r.type==="task"&&!r.stale&&!["closed","paused","unknown","conflict"].includes(r.status)).sort((a,b)=>(b.occurred||"").localeCompare(a.occurred||""))].filter(r=>!targets.has(r.id)&&!linked.has(r.id)&&!shown.has(JSON.stringify([r.project,norm(r.title)])));
+  const side=(icon,name,extra,body)=>`<section class="home-panel side-panel"><div class="panel-head">${hi(icon)}<h2>${name}</h2>${extra}</div>${body}</section>`;
+  const recent=collectedResults().filter(r=>r.state!=="draft"&&!refFor(r.id)?.snapshot).slice(0,3);
+  return `<aside class="home-side">${side("check","待我处理",`<span class="todo-count">${todo.length}</span>`,
+    todo.length?todo.slice(0,3).join("")+(todo.length>3?`<details><summary>其余 ${todo.length-3} 件</summary>${todo.slice(3).join("")}</details>`:""):
+    `<div class="home-clear">${hi("check")}${partial?"已读取范围内暂无待办":"暂无需要处理的事"}</div>`)}
+    ${follow.length?side("book","正在跟进",href("needs","","我的需求"),follow.slice(0,4).map(r=>`<a class="follow-link" href="${target(sourcePage(r.id),r.id)}"><small>${esc(projectLabel(r.project))} · ${esc(fmtState(r.state||r.status,!r.state))}</small><span>${esc(r.title)}</span></a>`).join("")+href("projects","","查看各项目 →")):""}
+    ${recent.length?side("note","近期成果",href("results","","全部"),recent.map(r=>`<a class="follow-link" href="${target(r.item?"item":"ref",r.item||r.id)}">${esc(r.title)}</a>`).join("")):""}</aside>`;
+}
+function todayView(){
+  const {projects,today,items,showGuide,demo}=state.data;
+  const active=projects.filter(p=>p.enabled);
+  const issues=projects.filter(p=>p.relink||p.enabled&&["partial","failed"].includes(p.state));
+  const fresh=!hasHistory()&&!projects.length&&!items.length&&!demo;
+  const welcome=fresh&&showGuide;
+  const last=active.map(p=>p.last_success).filter(Boolean).sort().at(-1);
+  const date=new Date(today+"T12:00:00").toLocaleDateString("zh-CN",{month:"long",day:"numeric",weekday:"long"});
+  const rows=homeRows();
+  const toolbar=`<div class="home-tools">${!welcome?`<button data-action="home-refresh">${hi("sync")}刷新</button><a class="button" href="#review">${hi("calendar")}工作回顾</a>`:""}<button data-action="home-manage">${hi("settings")}管理</button></div>`;
+  return `<div class="home"><div class="home-head"><div>${welcome?"":'<h1>工作概览</h1>'}<span>${esc(date)}</span></div>${toolbar}</div>
+    ${welcome?homeWelcome():`<div class="home-info">${active.length?`<a class="home-connected" href="#projects">${active.length} 个项目已连接</a>`:`<a href="#projects">各项目</a>`}${hasHistory()?`<a href="#codex">Codex · ${cx.stats.sessions||0} 条会话</a>`:btn("cx-discover","发现本机项目")}
+    ${last?`<span>项目更新于 ${esc(fmt(last,true))}</span>`:""}${cx.running?"<span>正在整理…</span>":""}</div>
+    ${issues.length||cx.error?`<a class="home-warn" href="${issues.length?"#projects":"#codex"}">${issues.length?issues.length+" 个项目需要核对读取范围":"会话读取遇到问题"} · 查看详情 →</a>`:""}
+    ${cx.automation?.error||Object.values(cx.automation?.projects||{}).some(p=>p.failure)?btn("health","自动整理需要检查 · 运行自检",{style:"home-warn"}):""}
+    <div class="home-layout">${homeUpdates(rows)}${homeSide(rows)}</div>`}</div>`;
 }
 
-function renderRecent() {
-  const results = collectedResults().filter(entry => entry.state !== "draft").slice(0,4);
-  return results.map(entry => resultTile(entry,true)).join("") || nothing("成果会在这里汇总。");
-}
 
 function filtersFor(page) {
   const found = state.filters[page];
@@ -280,7 +361,7 @@ function listView(kind) {
 }
 
 function back(page, label) {
-  return `<div class="breadcrumb"><a class="button" href="${target(page)}" data-action="back">← ${esc(label)}</a></div>`;
+  return `<div class="breadcrumb"><a class="button" href="${target(page)}" data-action="back">${hi("back")}${esc(label)}</a></div>`;
 }
 
 function detailView(id) {
@@ -347,49 +428,81 @@ function detailView(id) {
     ${resultBox}${next}${planning}${historic}</div>`;
 }
 
-function projectsView() {
-  const {projects} = state.data;
-  const status = filtersFor("projects").source || "";
-  const selected = projects.filter(project => !status || (status === "checked" ?
-    project.checked : status === "enabled" ? project.enabled : project.state === status));
-  const command = projects.some(p=>p.enabled) ? btn("refresh","立即刷新") : "";
-  return title("各项目", "按项目职责查看原卡、成果和接下来要做的事。",command) + historyBanner() + cxProjects() + coverageStrip() +
-    `<div class="filters" data-filter-page="projects"><label><span class="small">读取状态</span>
-      <select name="source" aria-label="读取状态">${options({"":"全部项目",checked:"曾读取过",enabled:"已纳入范围",failed:"读取失败",
-        paused:"已暂停",unavailable:"未接入",empty:"无可用记录",excluded:"已排除"},status)}</select></label></div>
-    <div class="project-list">${selected.map(projectCard).join("") || blank("选择上方的「添加项目」开始。")}</div>
-`;
+function projectDirectory(){
+  const {projects,reports=[],refs}=state.data;
+  const byPath=new Map(Object.entries(cx.projects).map(([key,path])=>[path,key]));
+  const matched=new Set();
+  function entry(p,key){
+    if(key)matched.add(key);
+    const groups=key?cx.groups.filter(g=>g.project===key):[];
+    const e=groups[0]?.entries[0];
+    const note=p&&reports.find(n=>n.project===p.id);
+    const ref=p&&refs.filter(r=>r.project===p.id&&!r.stale&&r.type==="task")
+      .sort((a,b)=>(b.occurred||"").localeCompare(a.occurred||""))[0];
+    const latest=[e&&[e.time,"会话",e.answer||e.request],note&&[note.at,"简报",note.summary],
+      ref&&[ref.occurred,"任务卡",ref.title]].filter(Boolean).sort((a,b)=>(Date.parse(b[0])||0)-(Date.parse(a[0])||0))[0];
+    return {p,key,groups,latest,label:p?.label||cxName(key),issue:p&&(p.relink||["partial","failed"].includes(p.state))};
+  }
+  const rows=projects.map(p=>entry(p,p.paths?.map(path=>byPath.get(path)).find(Boolean)));
+  for(const key of Object.keys(cx.projects))if(!matched.has(key))rows.push(entry(null,key));
+  return rows.sort((a,b)=>Number(!!b.issue)-Number(!!a.issue)||(Date.parse(b.latest?.[0])||0)-(Date.parse(a.latest?.[0])||0)||a.label.localeCompare(b.label,"zh"));
+}
+let directoryQuery="";
+function projectCards(){
+  const status=filtersFor("projects").source||"";
+  const rows=projectDirectory().filter(({p,key,label,issue})=>{
+    if(directoryQuery&&!norm([label,p?.aliases,...(p?.paths||[]),cx.projects[key]].join(" ")).includes(norm(directoryQuery)))return false;
+    if(!status)return true;
+    if(status==="history")return !!key;
+    if(status==="issue")return !!issue;
+    if(status==="checked")return p?.checked;
+    if(status==="enabled")return p?.enabled;
+    return p?.state===status;
+  });
+  return rows.map(({p,key,groups,latest,label,issue})=>{
+    const link=p?`href="${target("project",p.id)}"`:`data-action="cx-project-open" data-id="${esc(key)}"`;
+    const el=p?"a":"button";
+    const meta=[key?groups.length+" 组会话":"",p?.indexed?p.indexed+" 张在办卡":"",p?.waiting?p.waiting+" 件等待或待核对":""].filter(Boolean);
+    const status=p?.relink?"待重新关联":p?.state_label||"仅会话";
+    return `<article class="directory-card">
+      <${el} class="project-open" ${link}>
+        <span class="directory-title"><span class="home-icon ${issue?"caution":key?"":"note"}">${hi("folder")}</span>
+          <strong>${esc(label)}</strong>${tag(status,issue?"warn":p?.state==="ready"?"good":"")}</span>
+        <span class="directory-meta">${esc(meta.join(" · ")||p?.scope||"暂无进展")}</span>
+        <span class="directory-text">${esc(issue?(p.relink?"项目目录已变化，请重新选择文件夹。":p.issues?.[0]||"部分来源未能读取，请查看详情。"):latest?.[2]||"还没有可展示的进展。")}</span>
+      </${el}>
+      <footer><span>${esc(latest?[latest[1],latest[0]?fmt(latest[0],true):""].join(" · "):"暂无动态")}</span>
+      ${key?btn("cx-project-open","会话",{id:key}):""}
+      ${p?.relink?btn("relink","重新关联",{id:p.id}):""}
+      ${p?`<a class="button" href="${target("project",p.id)}">项目详情${hi("right")}</a>`:""}</footer></article>`;
+  }).join("")||blank(directoryQuery||status?"没有符合条件的项目。":"还没有项目。可以选择本机文件夹，或从 Codex 发现项目。",directoryQuery||status?btn("directory-reset","清除筛选"):cxOpen());
+}
+function projectsView(){
+  const list=projectDirectory(), count=list.filter(r=>r.issue).length;
+  const header=title("各项目",`${list.length} 个项目 · ${list.filter(r=>r.key).length} 个已接入会话${count?" · "+count+" 个需核对":""}`,
+    `<div class="tools">${btn("home-refresh","刷新")}${btn("home-manage","管理")}${btn("folder","添加项目",{style:"primary"})}</div>`);
+  const status=filtersFor("projects").source||"";
+  const choices={"":"全部项目",issue:"需要核对",history:"有会话权限",enabled:"已授权项目",checked:"曾读取过",ready:"索引已读取",docs:"仅简报",partial:"部分读取",failed:"读取失败",paused:"已暂停",unavailable:"未接入",empty:"无可用记录",excluded:"已排除"};
+  return header+`<div class="directory-bar">
+    <label class="input-icon">${hi("search")}<input aria-label="搜索项目" type="search" name="directory-query" placeholder="搜索项目名称或目录" value="${esc(directoryQuery)}"></label>
+    <div data-filter-page="projects"><select name="source" aria-label="项目范围">${options(choices,status)}</select></div>
+    ${btn("cx-discover",hasHistory()?"会话范围":"发现本机项目")}</div>
+    <div class="directory-grid" id="directory-grid">${projectCards()}</div>`;
 }
 
-function projectCard(project) {
-  const refs = state.data.refs.filter(ref => ref.project === project.id && !ref.stale);
-  const waiting = refs.filter(ref => ["acceptance_external","external","data","failed","review"].includes(ref.status))
-    .sort((a,b) => b.occurred.localeCompare(a.occurred));
-  const latest = [...refs].filter(ref => ["released","verified"].includes(ref.status))
-    .sort((a,b) => b.occurred.localeCompare(a.occurred))[0];
-  const report = state.data.reports?.find(note => note.project === project.id);
-  return `<section class="card mini-card">${row({page:"project",id:project.id,title:project.label,
-    subtitle:project.scope,badge:tag(project.state_label,tagClass(project.state))})}
-    ${report ? helper("Agent 简报 · " + fmt(report.at,true) + " · " + short(report.summary,96)) : ""}
-    ${project.indexed ? helper(`${project.state === "ready" ? "在办索引" : "已读在办 " + project.indexed + " 张"}
-      · 推进 ${project.active} 件 · 等待或待核对 ${project.waiting} 件`) : ""}
-    ${project.preserved ? helper(`保留上次读取 ${project.preserved} 条`) : ""}
-    ${waiting[0] ? `<p class="small">待办条件 · ${esc(short(waiting[0].next || waiting[0].summary,96))}</p>` : ""}
-    ${latest ? `<p class="small">近期成果 · ${esc(latest.title)}</p>` : ""}
-    ${projectSetup(project)}
-    ${project.last_success ? helper("最近成功 " + fmt(project.last_success,true)) : ""}</section>`;
-}
 
 function projectView(id) {
   const project = projectFor(id);
   if (!project) return blank("没有找到这个项目。",href("projects","","各项目"));
   const refs = state.data.refs.filter(ref => ref.project === id).sort((a,b) =>
     Number(Boolean(a.stale))-Number(Boolean(b.stale)) || b.occurred.localeCompare(a.occurred));
+  const sessions=Object.keys(cx.projects).find(k=>project.paths.includes(cx.projects[k]));
   const items = state.data.items.filter(item => item.project === id || item.refs.some(ref => refFor(ref)?.project === id));
 
   return `<div class="narrow stack">${back("projects","返回各项目")}${title(project.label,project.scope,tag(project.state_label,tagClass(project.state)))}
+    ${sessions?actions(btn("cx-project-open","查看项目会话",{id:sessions,style:"secondary"})):""}
+    <details class="card project-settings" ${project.relink||project.issues?.length?"open":""}><summary>读取情况与项目设置</summary>
     ${projectSetup(project)}
-    ${projectReports(id)}
     ${section("读取情况", `${helper(project.last_success ? "最近成功 " + fmt(project.last_success,true) : "尚无成功读取记录")}
       ${project.checked ? helper("最近尝试 " + fmt(project.checked,true)) : ""}
       ${project.indexed ? line(`${project.state === "ready" ? "在办索引" : "已读在办"} ${project.indexed} 张
@@ -399,7 +512,8 @@ function projectView(id) {
       <ul>${project.issues.map(value => `<li>${esc(value)}</li>`).join("")}</ul></details>` : ""}
       ${project.excluded?.length ? `<details><summary>本轮排除的记录</summary><ul>${project.excluded.map(value => `<li>${esc(value)}</li>`).join("")}</ul></details>` : ""}
       ${project.paths.map(p => `<p class="metadata code">${esc(p)}</p>`).join("")}`,
-      btn("project-name","设置业务名称",{id}))}
+      btn("project-name","设置业务名称",{id}))}</details>
+    ${projectReports(id)}
     ${section("原项目记录",refs.map(ref => refRow(ref,true)).join("") || nothing(
       project.state === "empty" ? "指定来源已读取，没有可用记录。" : project.state === "excluded" ?
         "该范围已排除。" : "这个范围还没有已读取的记录。"))}
@@ -565,7 +679,7 @@ function searchResults(query) {
 function searchView(query) {
   return `<div class="narrow stack">${title("搜索")}
     <label class="search-line"><span class="metadata">想法、需求、项目和成果</span>
-      <input id="search-field" autocomplete="off" type="search" placeholder="例如：设计评审、版本发布" value="${esc(query)}"></label>
+      <span class="input-icon">${hi("search")}<input id="search-field" autocomplete="off" type="search" placeholder="搜索标题、项目或关键词" value="${esc(query)}"></span></label>
     <section class="card" id="search-results">${searchResults(query)}</section></div>`;
 }
 
@@ -612,6 +726,7 @@ function reviewView(saved) {
 function render() {
   const [page,arg] = routeNow();
   nav(page);
+  view.dataset.page=page;
   if (!state.data) {
     view.innerHTML = state.lastError ? blank(state.lastError,btn("reload","重新连接",{style:"primary"}))
       : "<p class='loading'>正在读取本机工作台…</p>";

@@ -134,6 +134,19 @@ def source_rows(value):
     return output
 
 def card_fields(raw):
+    # Structured headers describe the current card, before any embedded history.
+    header = re.match(r"<!-- [\w.-]+\s*\n(.*?)\n-->\s*", raw, re.S)
+    if header and header[1].lstrip().startswith("{"):
+        obj = json.loads(header[1])
+        if not isinstance(obj, dict):
+            raise ValueError("无效的任务摘要")
+        if "status" in obj or "id" in obj:
+            if any(not isinstance(obj[k], str) for k in ("id", "status") if k in obj):
+                raise ValueError("无效的任务字段")
+            return obj
+    decision = re.search(r"(?m)^## (\d{4}-\d{2}-\d{2}) 当前处置[ \t]*\r?\n(?:[ \t]*\r?\n)*状态为 `([a-z_]+)`。", raw[:5000])
+    if decision and not re.search(r"(?m)^## ", raw[:decision.start()]):
+        return {"last_updated":decision[1], "status":decision[2]}
     fields = {}
     for match in re.finditer(r"(?m)^\|\s*(id|title|status|current_step|next_action|last_updated|owner|blocked_by)\s*\|\s*([^\n|]{0,1200})\|", raw[:5000]):
         fields.setdefault(match[1], match[2].strip().strip("`"))
@@ -176,6 +189,41 @@ def feed_value(event, ref, occurred, discovered):
     return {"id": ref["id"], "title": ref["title"], "kind": event,
             "status": ref["status"], "detail": detail, "occurred": occurred, "discovered": discovered}
 
+def dated_closeout(raw, key):
+    """Read the current summary and a single dated decision, never historical fields."""
+    sections = re.split(r"(?m)^##[ \t]+([^\r\n]+)\r?$", raw)
+    headings = [h.strip() for h in sections[1::2]]
+    decisions = [h for h in headings if re.fullmatch(r"\d{4}-\d{2}-\d{2}\s+结项", h)]
+    if not decisions:
+        return None
+    if (len(decisions) != 1 or "Closeout" in headings or len(headings) < 2
+            or headings[0] not in ("Summary", "摘要") or headings[1] != decisions[0]
+            or sections[0].partition("\n")[0].strip() != "# " + key):
+        raise ValueError("归档身份或结项记录不符")
+    day = date.fromisoformat(decisions[0][:10]).isoformat()
+    summary, decision = sections[2], sections[4]
+    fields = {"last_updated": day, "id": key}
+    for name, names in (("status","status|状态"), ("title","title|标题"), ("id","id|编号")):
+        values = re.findall(r"(?m)^\|[ \t]*(?:"+names+r")[ \t]*\|([^|\r\n]*)\|", summary)
+        if len(values)>1:
+            raise ValueError("归档摘要字段重复")
+        if values:
+            fields[name] = values[0].strip().strip("`")
+    states = re.findall(r"(?m)^-[ \t]+final_state(?:[ \t]*/[ \t]*current_step)?[ \t]*[:：](.*)$", decision)
+    reasons = re.findall(r"(?m)^-[ \t]+archive_reason[ \t]*[:：](.*)$", decision)
+    if (fields["id"] != key or fields.get("status") not in ("done","cancelled")
+            or len(states)!=1 or len(reasons)!=1
+            or re.split(r"[。；;]",states[0],maxsplit=1)[0].strip().strip("`") != fields["status"]):
+        raise ValueError("归档结论不符")
+    fields["closeout"] = {"reason": reasons[0].strip()}
+    return fields
+
+
+def tracker(record):
+    base = record.get("index_base")
+    return "/".join((*path_parts(base), "work_tracker")) if base else "work_tracker"
+
+
 class Projects:
     zone = None
 
@@ -188,9 +236,10 @@ class Projects:
             raise Problem("目录已移动，请重新选择。")
         return path
 
-    def project_for(self, cwd):
+    def project_for(self, cwd, records=None):
         path = Path(cwd).resolve()
-        matches = [(len(v["path"]),k) for k,v in folders().items() if path.is_relative_to(v["path"])]
+        records = folders() if records is None else records
+        matches = [(len(v["path"]),k) for k,v in records.items() if path.is_relative_to(v["path"])]
         return max(matches)[1] if matches else ""
 
     def enabled(self, cx):
@@ -204,8 +253,8 @@ class Projects:
         return dict(id=k,label=v["label"],paths=[v["path"]],relink=v.get("relink",False),index=v["index"],available="unavailable" if v.get("relink") else "pending",aliases=v.get("aliases",""),
                     custom_aliases=v.get("aliases",""), enabled=v["enabled"],
                     scope="项目简报及标准在办索引" if v["index"] else "仅项目简报，不读取文件",
-                    allowed=["work_tracker/active_tasks.yml","work_tracker/tasks/<编号>.md",
-                             "work_tracker/archive/年份/<编号>.md"] if v["index"] else ["无文件读取"])
+                    allowed=[tracker(v)+"/active_tasks.yml",tracker(v)+"/tasks/<编号>.md",
+                             tracker(v)+"/archive/年份/<编号>.md"] if v["index"] else ["无文件读取"])
 
     def authorize(self,lib,token,body):
         def save(cx):
@@ -235,15 +284,17 @@ class Projects:
             return {"message":"已保存"}
         return lib.request(token,body,save)
 
+    def project_status(self, cx, key, record, enabled):
+        cov = unpack(cx.execute("SELECT data FROM coverage WHERE project=?", (key,)).fetchone()) or {}
+        if record.get("relink"):
+            cov = {}
+        state = cov.get("state", "pending") if enabled else "paused"
+        label = "待重新关联" if record.get("relink") else "仅简报" if state == "docs" else SOURCE_STATES[state]
+        return {**cov, **self.describe(key, record), "state":state, "state_label":label}
+
     def dashboard(self,cx):
         visible=self.enabled(cx)
-        projects=[]
-        for k,v in meta(cx,"folders",{}).items():
-            cov=unpack(cx.execute("SELECT data FROM coverage WHERE project=?",(k,)).fetchone()) or {}
-            if v.get("relink"): cov={}
-            state=cov.get("state","pending") if k in visible else "paused"
-            projects.append({**cov,**self.describe(k,v),"state":state,"state_label":"待重新关联" if v.get("relink") else
-                             "仅简报" if state=="docs" else SOURCE_STATES[state]})
+        projects=[self.project_status(cx,k,v,k in visible) for k,v in meta(cx,"folders",{}).items()]
         refs=[json.loads(data) for k,data in cx.execute("SELECT project,data FROM refs") if k in visible]
         notes=[r for key in visible for r in meta(cx,"progress:"+key,[])]
         return dict(projects=projects,refs=refs,showGuide=meta(cx,"showGuide",not projects),scope_saved=True,
@@ -266,7 +317,8 @@ class Projects:
             root=self.permitted(k,record["path"])
             if not record["index"]:
                 return {},[],[],"docs"
-            rows=source_rows(read_at(root,"work_tracker/active_tasks.yml")[0])
+            folder=tracker(record)
+            rows=source_rows(read_at(root,folder+"/active_tasks.yml")[0])
             active={r["id"] for r in rows}
             for row in rows:
                 key=row["id"]
@@ -276,8 +328,8 @@ class Projects:
                     pointer=row.get("task_file") or row.get("path") or f"tasks/{key}.md"
                     if not isinstance(pointer,str):
                         raise ValueError()
-                    path=pointer if pointer.startswith("work_tracker/") else "work_tracker/"+pointer
-                    if path_parts(path)[:2] != ("work_tracker","tasks") or path_parts(path)[-1] != key+".md":
+                    path=folder+"/"+pointer if pointer.startswith("tasks/") else pointer
+                    if not path.startswith(folder+"/tasks/") or path_parts(path)[-1] != key+".md":
                         raise ValueError()
                     raw,digest=read_at(root,path,limit=32768,excerpt=True)
                     fields=card_fields(raw)
@@ -294,12 +346,12 @@ class Projects:
                     issues.append(key+" 无法核对")
             for prior in known:
                 key=prior["key"]
-                if key in active or not ID.fullmatch(key):
+                if prior.get("snapshot") or key in active or not ID.fullmatch(key):
                     continue
                 matches=[]
                 try:
-                    for year in archive_years(root,"work_tracker"):
-                        path=f"work_tracker/archive/{year}/{key}.md"
+                    for year in archive_years(root,folder):
+                        path=f"{folder}/archive/{year}/{key}.md"
                         try:
                             matches.append(self.archive_ref(k,root,str(root),prior,path,{}))
                         except FileNotFoundError:
@@ -322,12 +374,12 @@ class Projects:
                 raise Problem("未授权读取。")
             root=self.permitted(ref["project"],folder["path"])
             parts=path_parts(ref["path"])
-            if parts[:2] not in (("work_tracker","tasks"), ("work_tracker","archive")) or parts[-1]!=ref["key"]+".md":
+            if not ref["path"].startswith((tracker(folder)+"/tasks/", tracker(folder)+"/archive/")) or parts[-1]!=ref["key"]+".md":
                 raise Problem("不支持的原卡路径。")
             raw,digest=read_at(root,ref["path"],limit=32768,excerpt=True,tail=ref["type"]=="archive")
             if digest[:12]!=ref["version"]:
                 raise Problem("原卡已变化，请刷新。")
-            fields=card_fields(raw)
+            fields=(dated_closeout(raw,ref["key"]) if ref["type"]=="archive" else None) or card_fields(raw)
             values=[safe_summary(fields.get(key)) for key in ("title","status","current_step","next_action")]
             return dict(title=ref["title"],path=ref["path"],version=ref["version"],
                         excerpt="\n".join(filter(None,values)) or ref["summary"])
@@ -341,22 +393,28 @@ class Projects:
     def archive_ref(project, root, location, prior, path, stamp):
         key = prior["key"]
         raw, digest = read_at(root, path, limit=32_768, excerpt=True, tail=True)
-        fields = card_fields(raw)
+        fields = dated_closeout(raw, key) or card_fields(raw)
         if fields.get("status") not in ("done", "cancelled"):
             raise ValueError("归档状态无效")
-        heading = raw.partition("\n")[0].removeprefix("# ").strip()
-        identity = fields.get("id", heading)
-        if "id" not in fields and heading == prior["title"] and not ID.fullmatch(heading):
-            identity = key
-        sections = re.split(r"(?m)^## Closeout[ \t]*\r?$", raw)
-        if identity != key or len(sections) != 2:
-            raise ValueError("归档身份或结项记录不符")
-        section = re.split(r"(?m)^## ", sections[1], maxsplit=1)[0]
-        rows = re.findall(r"(?m)^\| *(final_state|archive_reason) *\| *([^|\n]+)\|", section)
-        final = dict(rows)
-        if len(rows) != 2 or final.get("final_state", "").strip().strip("`") != fields["status"]:
-            raise ValueError("归档结论不符")
-        reason = safe_summary(final.get("archive_reason"))
+        if "closeout" in fields:
+            closeout = fields["closeout"]
+            if fields.get("id") != key or not isinstance(closeout, dict):
+                raise ValueError("归档身份或结项记录不符")
+            reason = safe_summary(closeout.get("reason"))
+        else:
+            heading = raw.partition("\n")[0].removeprefix("# ").strip()
+            identity = fields.get("id", heading)
+            if "id" not in fields and heading == prior["title"] and not ID.fullmatch(heading):
+                identity = key
+            sections = re.split(r"(?m)^## Closeout[ \t]*\r?$", raw)
+            if identity != key or len(sections) != 2:
+                raise ValueError("归档身份或结项记录不符")
+            section = re.split(r"(?m)^## ", sections[1], maxsplit=1)[0]
+            rows = re.findall(r"(?m)^\| *(final_state|archive_reason) *\| *([^|\n]+)\|", section)
+            final = dict(rows)
+            if len(rows) != 2 or final.get("final_state", "").strip().strip("`") != fields["status"]:
+                raise ValueError("归档结论不符")
+            reason = safe_summary(final.get("archive_reason"))
         if not reason:
             raise ValueError("归档结论不完整")
         return blank_ref(project, key, safe_summary(fields.get("title")) or prior["title"],
@@ -365,7 +423,7 @@ class Projects:
                          occurred=source_day(fields.get("last_updated")), version=digest[:12],
                          evidence=[{"path": path, "version": digest[:12], "label": "原卡摘要"}], **stamp)
 
-    def progress(self, lib, token, body):
+    def progress(self, lib, token, body, lesson=None):
         """Local project reports are supplemental. Never overwrite an indexed task."""
         cwd = field(body, "cwd", 1024, True)
         if set(body) != {"cwd", "task", "summary", "next", "evidence"} or not Path(cwd).is_absolute():
@@ -390,8 +448,12 @@ class Projects:
             if changed:
                 old = dict(note, at=now())
                 put_meta(cx, "progress:" + project, [old] + history[:99])
-            return {"project": project, "at": old["at"], "changed": changed}
-        return lib.request(token, body, save)
+            result={"project": project, "at": old["at"], "changed": changed}
+            if lesson:
+                from .lessons import outcome
+                result["lesson"]=outcome(cx,project,lib.path.parent,lesson,old)
+            return result
+        return lib.request(token, dict(body,lesson=lesson) if lesson else body, save)
 
     def apply_scan(self, cx, project, scanned, issues, skipped, status, instant):
         old_coverage = unpack(cx.execute("SELECT data FROM coverage WHERE project=?", (project,)).fetchone()) or {}
@@ -402,6 +464,9 @@ class Projects:
         new_refs = {}
         for ident, ref in scanned.items():
             old = previous.get(ident)
+            # A migrated summary is valid only while the card and its index data still match.
+            if old and old.get("import_match") and not ref.get("conflict") and old["import_match"] == fingerprint(ref):
+                ref = dict(old)
             if ref.get("conflict") or old and old["occurred"] and ref["occurred"] and ref["occurred"] < old["occurred"]:
                 reason = ref.get("conflict") or "新的检出快照日期早于上次记录。"
                 candidate = self.alternative(ref)
@@ -426,6 +491,10 @@ class Projects:
             new_refs[ident] = ref
         for ident in previous.keys() - scanned.keys():
             old = previous[ident]
+            if old.get("snapshot"):
+                # Imported historical sources have no live reader. Never present them as current.
+                new_refs[ident] = old
+                continue
             ref = dict(old, stale=True, checked=instant, conflict="本轮未读到原记录。保留上次读取值。")
             self.save_ref(cx, ref, "" if old.get("stale") else "missing", instant)
             new_refs[ident] = ref

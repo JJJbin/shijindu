@@ -4,6 +4,9 @@ from contextlib import closing
 import hashlib, http.client, json, os, shutil, subprocess as sp, sys, tempfile, tomllib, zipfile
 from pathlib import Path
 from uuid import uuid4
+from clean_build import build_lock
+
+build_lock()
 
 app=Path(sys.argv[1]).resolve(strict=True)
 exe=app/"Contents/MacOS/ProgressHost"
@@ -268,6 +271,26 @@ def history_only(home):
     key,=listed["choices"]
     approved=poll("select",ids=[key])
     assert approved["groups"][0]["entries"][0]["status"]=="进行中"
+    assert not approved["review"]
+    preview=session.api("/inference",dict(action="preview",project=key,refs=[]))
+    assert len(preview["rows"])==1 and "表单" in preview["rows"][0]["request"]
+    assert str(home) not in str(preview)
+    assert session.request("/api/inference",dict(action="start",project=key,refs=[],token=preview["token"]))[0]==400
+    assert not session.api("/inference",dict(action="poll"))
+    assert not approved["automation"]["enabled"]
+    plan=session.api("/automation",dict(action="preview",size=6))
+    assert plan["counts"]=={key:1} and plan["batches"]==1
+    args=dict(action="enable",size=6,token=plan["token"])
+    assert session.request("/api/automation",args)[0]==400
+    assert session.api("/automation",dict(**args,consent=True))["enabled"]
+    assert session.api("/automation",dict(action="pause"))["paused"]
+    session.close()
+    session=Session(home)
+    session.api()
+    after=poll("poll")["automation"]
+    assert after["paused"] and after["projects"][key]["pending"]==1
+    assert not session.api("/automation",dict(action="clear"))["enabled"]
+    print("PASS history scope, auto consent, persisted pause, restart, purge")
     assert not session.api()["projects"]
     assert not (home/".codex/config.toml").exists()
     backup=home/"empty.sjbackup"

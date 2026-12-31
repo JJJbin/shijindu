@@ -6,10 +6,10 @@ for value in ["https://github.com.evil.invalid/a/b","https://github.com/a/b?q=1"
 }
 func sample(_ version:String,_ pre:Bool=false)->Bool? {
     let data=try! JSONSerialization.data(withJSONObject:["tag_name":version,"prerelease":pre,"draft":false])
-    return ReleaseLookup.result(data,current:"2.0.0")?.1
+    return ReleaseLookup.result(data,current:"2.6.0")?.1
 }
-precondition(sample("v2.10.0")==true && sample("2.0.0")==false && sample("v1.2.9")==false)
-precondition(sample("v2.0.0",true)==nil && sample("v2.0.0-rc")==nil)
+precondition(sample("v2.10.0")==true && sample("2.6.0")==false && sample("v1.2.9")==false)
+precondition(sample("v2.6.0",true)==nil && sample("v2.6.0-rc")==nil)
 print("Offline release comparison and repository input OK")
 let samples = root.appendingPathComponent(".codex/sessions")
 try! FileManager.default.createDirectory(at:samples,withIntermediateDirectories:true)

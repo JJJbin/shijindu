@@ -16,7 +16,7 @@ size=num(h+292)*unit
 node=num(start+32,2)
 assert node in (4096,8192,16384) and size%node==0
 expected=Counter(f.name for f in Path(".local/distribution/stage").rglob("*"))
-expected["拾进度 2.0.0"]+=1
+expected["拾进度 2.6.0"]+=1
 found=Counter()
 for a in range(start,start+size,node):
     if d[a+8]!=255:continue

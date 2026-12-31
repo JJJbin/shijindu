@@ -549,6 +549,8 @@ async function copyText(textValue, titleText) {
 }
 
 async function operate(action, element) {
+  if(dialog.open && element.closest(".home-options") && action!=="scope")close();
+  if(action==="cx-project-open" && dialog.open)close();
   if (action.startsWith("cx-")) return codexAction(action,element);
   const id = element.dataset.id;
   const item = itemFor(id);
@@ -560,6 +562,36 @@ async function operate(action, element) {
       return capture({kind:id === "need" ? "need" : "idea",related:page === "item" ? key : ""});
     }
     case "capture-ref": return capture({kind:"need",reference:id});
+    case "directory-reset": directoryQuery="";filtersFor("projects").source="";
+      try {sessionStorage.removeItem("sj-filters-projects");}catch{}return render();
+    case "home-read": {
+      if(dialog.open)close();
+      return homeRead(id);
+    }
+    case "home-group": {
+      const list=homeRows().filter(r=>r.group===id);
+      if(!list.length)return tell("进展已更新，请重新选择。");
+      return popup(list[0].label,list.map(r=>`<button class="follow-link" data-action="home-read" data-id="${esc(r.key)}"><small>${homeKinds[r.kind]} · ${esc(fmt(r.at,true))}</small>${esc(short(r.name,110))}</button>`).join(""));
+    }
+    case "health": case "copies": case "background": case "login":
+      return window.webkit.messageHandlers.desktop.postMessage(action);
+    case "health-projects":close();return jump("projects");
+    case "health-queue":close();digestMode="review";return jump("codex");
+    case "home-manage": return popup("工作台管理",`<div class="home-options">${coverageStrip()}</div>`);
+    case "home-filter": {
+      homeFilter=id;homeLimit=6;render();
+      view.querySelector('.home-tabs [aria-pressed="true"]')?.focus({preventScroll:true});return;
+    }
+    case "home-more": homeLimit+=6;return render();
+    case "home-refresh": {
+      element.disabled=true;
+      try {
+        await Promise.all([pollHistory("refresh"),refreshSources()]);
+        await load();
+        tell("已重新读取项目，正在检查会话更新");
+      } finally {element.disabled=false;}
+      return;
+    }
     case "search": return jump("search");
     case "search-capture": return capture({preset:id});
     case "dismiss": return close();
@@ -615,7 +647,7 @@ async function operate(action, element) {
       await load();
       return tell("已记下查看位置");
     case "refresh": {
-      const label = element.textContent;
+      const label = element.innerHTML;
       element.disabled = true;
       element.textContent = "读取中…";
       try {
@@ -623,7 +655,7 @@ async function operate(action, element) {
         await load();
         const failures = Object.values(outcome.projects).filter(value=>["failed","partial"].includes(value.status)).length;
         tell(failures ? `读取结束 · ${failures} 个项目有缺口` : outcome.message);
-      } finally { element.disabled = false; element.textContent = label; }
+      } finally { element.disabled = false; element.innerHTML = label; }
       return;
     }
     case "save-review": {
@@ -697,6 +729,13 @@ document.addEventListener("submit", event => {
 
 document.addEventListener("input", event => {
   const node = event.target;
+  if (node.name==="directory-query" && !event.isComposing){
+    directoryQuery=node.value;
+    view.querySelector("#directory-grid").innerHTML=projectCards();
+  }
+  if(node.name==="cx-query" && !node.value && cxQuery && !event.isComposing){
+    cxQuery="";cxLimit=20;render();view.querySelector("[name=cx-query]")?.focus({preventScroll:true});
+  }
   if (node.id === "search-field" && !event.isComposing) {
     const q = node.value;
     history.replaceState(history.state,"",target("search",q));
@@ -708,7 +747,7 @@ document.addEventListener("input", event => {
 });
 
 document.addEventListener("compositionend", event => {
-  if (event.target.matches("#search-field,[name=ref_query]")) {
+  if (event.target.matches("#search-field,[name=ref_query],[name=directory-query]")) {
     event.target.dispatchEvent(new Event("input",{bubbles:true}));
   }
 });
@@ -822,14 +861,17 @@ function resumeRefresh() { void autoRefresh(deferred); }
 // A rapid return can follow an MCP write even if the previous scan just finished.
 // AppKit activation and WebKit visibility callbacks can arrive in either order.
 let returnTimer;
-function foregroundRefresh() {
+function foregroundRefresh(event) {
+  // AppKit may notify us before WebKit has made the page visible.
+  const native=event?.type==="sj-active";
+  if (native && state.data) void pollHistory("refresh");
   clearTimeout(returnTimer);
   if (document.hidden || !state.data) return;
   returnTimer = setTimeout(async () => {
     if (pendingRefresh) {
       try { await pendingRefresh; } catch { /* retry once on return */ }
     }
-    if (!document.hidden) { void pollHistory("refresh"); await autoRefresh(true); }
+    if (!document.hidden) { if (!native) void pollHistory("refresh"); await autoRefresh(true); }
   }, 120);
 }
 window.addEventListener("focus", foregroundRefresh);
@@ -851,3 +893,26 @@ void load({draw:false}).then(async () => {
   state.lastError = error.message;
   render();
 });
+
+window.showHealth = info => {
+  const auto=cx.automation || {}, folders=state.data?.projects || [];
+  const queue=Object.values(auto.projects || {});
+  const pending=queue.reduce((n,p)=>n+(p.pending||0),0);
+  const retry=queue.filter(p=>p.failure).length;
+  const unavailable=folders.filter(p=>p.relink||["failed","partial"].includes(p.state)).length;
+  info["项目读取"]=unavailable?unavailable+" 个需核对":folders.filter(p=>p.enabled).length+" 个已启用";
+  info["自动整理"]=auto.error?"需检查":!auto.enabled?"未授权":auto.paused?"已暂停":retry?retry+" 个待重试":auto.running?"整理中":cx.running||!queue.length?"正在检查":pending?pending+" 条待处理":"已同步";
+  if(auto.enabled) info["今日模型调用"]=auto.used+" / "+(auto.daily||"不限");
+  const rows=Object.entries(info).map(([name,value])=>{
+    const issue=/失败|需检查|需核对|待重试|不同|未完整/.test(value);
+    return `<div class="care-row"><span>${esc(name)}</span><b class="${issue?"care-alert":""}">${esc(value)}</b></div>`;
+  }).join("");
+  popup("运行自检",`<div class="care-grid">${rows}</div>
+    ${helper("RSS 含共享内存，不含系统 WebKit 进程。钩子是否受信任、Codex 是否已登录，请以 Codex 显示为准。")}
+    <div class="actions">${btn("health","重新检查")}${btn("health-projects","查看项目")}${btn("health-queue","查看整理进度")}</div>
+    <h3>后台与启动</h3>${helper("只处理已授权项目。开启后台后，关闭窗口仍会继续整理，按 ⌘Q 可完全退出。")}
+    <div class="actions">${btn("background",info["关闭窗口后"]==="继续运行"?"关闭后台运行":"开启后台运行",{style:"secondary"})}
+    ${btn("login",info["登录时启动"]==="已开启"?"取消登录启动":"登录时启动",{style:"secondary"})}</div>
+    <h3>接入与恢复</h3>${helper("修复接入前会列出目录，请核对权限。自动备份仅保存在本机，未加密。")}
+    <div class="actions">${btn("cx-bridge","检查并修复接入")}${btn("copies","查看自动备份")}${btn("restore-backup","恢复备份")}</div>`);
+};

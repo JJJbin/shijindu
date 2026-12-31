@@ -1,10 +1,19 @@
 import Cocoa
 import WebKit
+import ServiceManagement
 
 final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     let host = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ProgressHost")
-    let input = Pipe()
-    let process = Process()
+    var input = Pipe()
+    var process = Process()
+    var quitting = false
+    var restarting = false
+    var retries = 0
+    var lastRestart = Date.distantPast
+    var safetyFailure = false
+    var keepRunning = UserDefaults.standard.bool(forKey:"keepRunning")
+    var backgroundItem: NSMenuItem!
+    var loginItem: NSMenuItem!
     var web: WKWebView!
     var window: NSWindow!
     var origin: URL?
@@ -33,6 +42,16 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
             data.addItem(withTitle:name,action:sel,keyEquivalent:"").target=self
         }
         menu.addItem(withTitle:"数据",action:nil,keyEquivalent:"").submenu=data
+        let preferences=NSMenu(title:"运行")
+        preferences.addItem(withTitle:"运行自检…",action:#selector(health),keyEquivalent:",").target=self
+        backgroundItem=preferences.addItem(withTitle:"关闭窗口后继续整理",action:#selector(toggleBackground),keyEquivalent:"")
+        backgroundItem.target=self
+        backgroundItem.state=keepRunning ? .on : .off
+        loginItem=preferences.addItem(withTitle:"登录时启动",action:#selector(toggleLogin),keyEquivalent:"")
+        loginItem.target=self
+        loginItem.state=loginEnabled ? .on : .off
+        preferences.addItem(withTitle:"显示自动备份",action:#selector(showCopies),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"运行",action:nil,keyEquivalent:"").submenu=preferences
         NSApp.mainMenu=menu
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:1100,height:756),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
         window.minSize=NSSize(width:420,height:480)
@@ -47,22 +66,140 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
         web.navigationDelegate=self
         web.allowsBackForwardNavigationGestures=true
         window.contentView=web
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps:true)
+        let login = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !(login && keepRunning) { presentWindow() }
+        DispatchQueue.global(qos:.utility).async {
+            let saved=self.run(["safety-copy"]).0
+            DispatchQueue.main.async {
+                self.safetyFailure = !saved
+                if !saved {
+                    self.presentWindow()
+                    if !self.confirm("自动备份失败","旧备份保持不变。继续打开前建议检查磁盘空间。","仍然打开"){
+                        NSApp.terminate(nil)
+                        return
+                    }
+                }
+                self.startService()
+            }
+        }
+        Timer.scheduledTimer(withTimeInterval:3600,repeats:true){[weak self] _ in
+            guard let self=self, !self.busy else{return}
+            DispatchQueue.global(qos:.utility).async {
+                let saved=self.run(["safety-copy"]).0
+                DispatchQueue.main.async {self.safetyFailure = !saved}
+            }
+        }
+    }
+    func startService(){
+        guard !quitting else{return}
+        restarting=false
+        process=Process()
+        input=Pipe()
+        let current=process
         let output=Pipe()
         process.standardInput=input
         process.standardOutput=output
         process.executableURL=host
         process.arguments=["serve"]
-        do {try process.run()} catch { failure();return }
+        current.terminationHandler={ [weak self] ended in
+            DispatchQueue.main.async {
+                guard let self=self, self.process === ended, !self.quitting, !self.restarting else{return}
+                self.recover()
+            }
+        }
+        do {try process.run()} catch { recover();return }
         DispatchQueue.global().async {
             let data=output.fileHandleForReading.availableData
             let parts=String(decoding:data,as:UTF8.self).split(separator:" ")
             DispatchQueue.main.async {
-                guard parts.count==2,let url=URL(string:String(parts[0])),url.host=="127.0.0.1",url.port != nil else { self.failure();return }
+                guard self.process === current, !self.restarting, !self.quitting else{return}
+                guard parts.count==2,let url=URL(string:String(parts[0])),url.host=="127.0.0.1",url.port != nil else { self.recover();return }
                 self.origin=url
                 self.token=String(parts[1]).trimmingCharacters(in:.whitespacesAndNewlines)
                 self.reloadPage()
+            }
+        }
+    }
+    func recover(){
+        guard !restarting, !quitting else{return}
+        restarting=true
+        origin=nil
+        if process.isRunning {process.terminate()}
+        if Date().timeIntervalSince(lastRestart)>300 { retries=0 }
+        lastRestart=Date()
+        retries+=1
+        if retries>3 {failure();return}
+        DispatchQueue.main.asyncAfter(deadline:.now()+Double(retries)){self.startService()}
+    }
+    func presentWindow(){
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
+        if !flag { presentWindow();web.evaluateJavaScript("window.dispatchEvent(new Event('sj-active'))") }
+        return true
+    }
+    var loginEnabled:Bool {
+        guard Bundle.main.bundleIdentifier=="local.shijindu.personal" else{return false}
+        return SMAppService.mainApp.status == .enabled
+    }
+    @objc func toggleLogin(){
+        guard Bundle.main.bundleIdentifier=="local.shijindu.personal" else{return}
+        let service=SMAppService.mainApp
+        if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems(); return }
+        do {
+            if loginEnabled {try service.unregister()}
+            else if confirm("登录时启动拾进度？","将在这台 Mac 的登录项中登记拾进度。已授权且未暂停的整理任务会继续运行。","允许启动"){
+                try service.register()
+                if service.status == .requiresApproval {SMAppService.openSystemSettingsLoginItems()}
+            }
+        } catch {announce((false,"登录项未变更。请从系统设置中检查登录项。"))}
+        loginItem.state=loginEnabled ? .on : .off
+    }
+    @objc func toggleBackground(){
+        if !keepRunning && !confirm("关闭窗口后继续整理？","已授权的任务可以在后台调用 Codex，并沿用现有用量上限。可在深度整理页暂停，或按 ⌘Q 退出。","继续整理"){return}
+        setBackground(!keepRunning)
+    }
+    func setBackground(_ enabled:Bool){
+        keepRunning=enabled
+        UserDefaults.standard.set(enabled,forKey:"keepRunning")
+        backgroundItem.state=enabled ? .on : .off
+    }
+    @objc func showCopies(){
+        let dir=ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let folder=URL(fileURLWithPath:dir).appendingPathComponent("Library/Application Support/Shijindu-Automatic")
+        if !NSWorkspace.shared.open(folder){announce((false,"尚无自动备份。可以先导出一份手动备份。"))}
+    }
+    func usage() -> String {
+        let ps=Process(), pipe=Pipe()
+        ps.executableURL=URL(fileURLWithPath:"/bin/ps")
+        ps.arguments=["-axo","rss=,comm="]
+        ps.standardOutput=pipe
+        guard (try? ps.run()) != nil else {return "无法读取"}
+        let rows=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
+        ps.waitUntilExit()
+        let prefix=host.deletingLastPathComponent().path+"/"
+        let values=rows.split(separator:"\n").compactMap{ row -> Int? in
+            let fields=row.trimmingCharacters(in:.whitespaces).split(separator:" ",maxSplits:1)
+            guard fields.count==2, String(fields[1]).trimmingCharacters(in:.whitespaces).hasPrefix(prefix) else{return nil}
+            return Int(fields[0])
+        }
+        return values.isEmpty ? "未采集" : "\(values.count) 个进程 · \(values.reduce(0,+)/1024) MiB"
+    }
+    @objc func health(){
+        presentWindow()
+        DispatchQueue.global(qos:.userInitiated).async {
+            let out=self.run(["diagnose"])
+            let usage=self.usage()
+            let checks=(try? JSONSerialization.jsonObject(with:Data(out.1.utf8))) as? [String:String] ?? ["自检":"需检查"]
+            DispatchQueue.main.async {
+                var info=checks
+                info["应用及组件 RSS"]=usage
+                info["关闭窗口后"]=self.keepRunning ? "继续运行":"退出应用"
+                info["登录时启动"]=self.loginEnabled ? "已开启":"未开启"
+                info["内置服务"]=self.retries>0 ? "已恢复 · 近期重启 "+String(self.retries)+" 次":"运行中"
+                if self.safetyFailure {info["本机自动备份"]="最近备份失败，请检查剩余空间"}
+                self.web.callAsyncJavaScript("window.showHealth(info)",arguments:["info":info],in:nil,in:.page,completionHandler:nil)
             }
         }
     }
@@ -70,7 +207,9 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
         let alert=NSAlert()
         alert.messageText="拾进度启动失败"
         alert.informativeText="请确认应用完整、已复制到本机，且当前用户可写入应用支持目录。"
-        alert.runModal()
+        alert.addButton(withTitle:"退出")
+        alert.addButton(withTitle:"查看自动备份")
+        if alert.runModal() == .alertSecondButtonReturn {showCopies()}
         NSApp.terminate(nil)
     }
     func run(_ args:[String]) -> (Bool,String) {
@@ -241,6 +380,10 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
         switch message.body as? String {
         case "hide-guide":announce(run(["guide","hide"]))
         case "show-guide":guide()
+        case "health":health()
+        case "copies":showCopies()
+        case "background":toggleBackground();health()
+        case "login":toggleLogin();health()
         case "backup":backup()
         case "restore":restore()
         case "bridge":
@@ -248,18 +391,19 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
             guard preview.0 else {announce(preview);return}
             let parts=preview.1.split(separator:"\n",maxSplits:1)
             guard parts.count==2 else {return}
-            let text="这些目录和子目录中的 Codex 将可调用拾进度的项目工具。将在当前用户的 Codex 配置中登记 MCP 并安装 shijindu-progress Skill。不会改动项目文件。权限独立于会话读取。\n\n"+String(parts[1])
+            let text="这些目录和子目录中的 Codex 将可调用拾进度的项目工具。将在当前用户的 Codex 配置中登记 MCP 并安装或更新进度整理、经验复核两个 Skill。同时在用户 hooks.json 注册查询、测试结果、回合结束和中断钩子，需在 Codex 审核。仅在授权目录按提示查询、解析测试命令与输出，自动更新匹配经验。保存脱敏计数与验证指纹，不保存命令、输出或原始提示。允许通过 MCP 查询脱敏历史候选，用简报明确引用的项目内验证文件复核并保存经验。不会改动项目文件。权限独立于会话读取。\n\n"+String(parts[1])
             if confirm("启用项目简报？",text,"启用 MCP 和 Skill"){announce(run(["bridge",String(parts[0])]))}
         case "remove-skill":
-            if confirm("移除配套 Skill？","仅移除本应用提供且内容未变的 shijindu-progress。MCP 和项目授权保留。","移除"){announce(run(["remove-skill"]))}
+            if confirm("移除配套 Skill？","移除原版进度与经验 Skill 和配套查询钩子，停用经验工具，保留已有记录。MCP 和项目授权保留。","移除"){announce(run(["remove-skill"]))}
         case "setup":setup()
         case "add":add()
         case "connect":connect()
         default:break
         }
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{!keepRunning}
     func applicationWillTerminate(_ notification:Notification){
+        quitting=true
         try? input.fileHandleForWriting.close()
         if process.isRunning {process.terminate()}
     }
@@ -267,6 +411,7 @@ final class Progress: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKS
         web?.evaluateJavaScript("window.dispatchEvent(new Event('sj-active'))")
     }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!){
+        if safetyFailure {announce((false,"自动备份失败，请在「运行自检」中检查。"))}
         web.evaluateJavaScript("window.progressStatus(\(run(["status"]).1=="on" ? "true":"false"))")
     }
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void){

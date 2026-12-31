@@ -2,6 +2,7 @@
 #include <mach-o/dyld.h>
 #include <limits.h>
 #include <libgen.h>
+#include "mcp_local.h"
 
 static void check(PyStatus status) {
     if (PyStatus_Exception(status)) Py_ExitStatusException(status);
@@ -11,6 +12,12 @@ int main(int argc, char **argv) {
     uint32_t length=sizeof(path);
     if (_NSGetExecutablePath(path, &length) || !realpath(path, real)) return 1;
     char *base=dirname(dirname(real));
+    if (argc == 2 && !strcmp(argv[1], "mcp")) {
+        int result = relay();
+        if (result <= 0) return result == 0 ? 0 : 1;
+        if (PyImport_AppendInittab("_local_peer", peer_module) < 0) return 1;
+        argv[1] = "mcp-worker";
+    }
     PyPreConfig pre;
     PyPreConfig_InitIsolatedConfig(&pre);
     pre.utf8_mode=1;

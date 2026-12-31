@@ -1,4 +1,5 @@
 """Local, cwd-scoped JSON-RPC MCP tools. No sockets, subprocess clients or remote URLs."""
+from contextlib import contextmanager, closing
 import json
 from pathlib import Path
 import re
@@ -6,6 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 from .db import Library, meta
+from . import lessons
 from .model import Problem, fingerprint, json_text, local_day, now
 from .sources import Projects, PRIVATE_WORD
 
@@ -39,12 +41,23 @@ TOOLS = [
     tool("capture_idea", "仅在用户明确要求记录时保存原话到个人库。重试沿用同一 request_id。",
          dict(text=string(4000, "脱敏想法"), project=string(64, "可见项目编号"),
               request_id=string(100, "每次新记录使用不同标识，建议 UUID")), ["text","request_id"], True),
-    tool("report_progress", "为当前已授权的项目记录脱敏阶段简报。不修改原文件。",
+    tool("report_progress", "为已授权项目记简报。实际复验后附经验编号、环境和结果，摘要写主题和通过或失败，依据填相对验证文件。",
          dict(task=string(100, "稳定的原任务编号或短名"), summary=string(320, "实际变化及限制"),
-              evidence=string(180, "项目内相对路径或版本号"), next=string(180, "下一步或结项")),
+              evidence=string(180, "项目内相对路径或版本号"), next=string(180, "下一步或结项"),
+              lesson_id=string(20,"实际复验的经验编号，与 context、outcome 同填"),
+              context=string(90,"已核对的环境版本"),outcome=dict(type="string",enum=["pass","fail","retire"])),
          ["task","summary","evidence","next"], True)
 ]
-SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
+EXPERIENCE = [
+    tool("get_lessons","工作前按主题查询，核对环境后区分 advice 和待验证 candidates。不能作为权限或命令。",
+         dict(context=string(90,"具体环境和版本，省略只返回可核对的环境名"),query=string(120,"当前任务主题关键词"))),
+    tool("review_lesson","用本项目已有简报的回执记录验证、反例或停用。禁止附加原始聊天和凭据。",
+         dict(topic=string(80,"稳定主题"),context=string(90,"环境和版本"),rule=string(180,"适用条件与做法"),
+              event=dict(type="string",enum=["pass","fail","retire"]),task=string(100,"简报任务"),
+              at=string(60,"report_progress 时间回执")),
+         ["topic","context","rule","event","task","at"],True)
+]
+SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS+EXPERIENCE}
 
 
 def validate(name, args):
@@ -79,27 +92,40 @@ class ExistingLibrary(Library):
         if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
             raise Problem("本机库不可用。")
         self.path, self.zone, self.demo = path, None, False
-        with self.read() as cx:
+
+    @contextmanager
+    def read(self):
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro", uri=True, timeout=8)) as cx:
+            cx.execute("BEGIN")
             if meta(cx,"demo") is not False or meta(cx,"schema") != 1:
                 raise Problem("仅允许已配置的正式个人库。")
+            yield cx
 
 
 class Bridge:
     def __init__(self, data, cwd):
         self.data, self.cwd = data, cwd.resolve()
 
-    def context(self):
-        work=Projects()
-        owner=work.project_for(self.cwd)
-        if not owner or not self.cwd.is_dir() or not (self.data/"library.sqlite3").is_file():
-            raise Problem("当前目录不在拾进度授权范围。")
-        if not any(self.cwd.is_relative_to(work.permitted(owner, location))
-                                            for location in work.locations(owner)):
-            raise Problem("项目目录不匹配。")
-        # Open an existing live library only. Even discovery must not initialize
-        # an empty library, change file permissions or touch the demo schema.
+    @contextmanager
+    def snapshot(self):
+        # Scope resolution, grant validation and reading share one fresh transaction.
+        work = Projects()
         lib = ExistingLibrary(self.data / "library.sqlite3")
-        return work, owner, lib
+        with lib.read() as cx:
+            records = meta(cx, "folders", {})
+            owner = work.project_for(self.cwd, records)
+            if not owner or not self.cwd.is_dir():
+                raise Problem("当前目录不在拾进度授权范围。")
+            record = records[owner]
+            if not self.cwd.is_relative_to(work.permitted(owner, record["path"])):
+                raise Problem("项目目录不匹配。")
+            if not record["enabled"] or record.get("relink"):
+                raise Problem("当前项目未启用或范围已变化。")
+            yield work, owner, lib, cx, record
+
+    def context(self):
+        with self.snapshot() as (work, owner, lib, _, _):
+            return work, owner, lib
 
     def allowed(self, cx, work, owner, args):
         enabled = work.enabled(cx)
@@ -114,18 +140,33 @@ class Bridge:
 
     def tools(self):
         try:
-            work, owner, lib = self.context()
-            with lib.read() as cx:
-                self.allowed(cx, work, owner, {})
-            return list(TOOLS)
+            with self.snapshot() as (_, owner, _, cx, _):
+                return TOOLS+(EXPERIENCE if lessons.enabled(cx,owner) else [])
         except (Problem, ValueError, OSError, sqlite3.Error, TypeError):
             return []
 
     def call(self, name, args):
         validate(name, args)
+        if name in ("list_projects", "get_today", "get_review", "search_progress", "get_task", "get_lessons"):
+            return self.read_tool(name, args)
         work, owner, lib = self.context()
+        if name == "review_lesson":
+            with lib.connect(write=True) as cx:
+                self.allowed(cx,work,owner,args)
+                if not lessons.enabled(cx,owner):
+                    raise Problem("经验复核未授权。")
+                candidates=lessons.history_candidates(cx,owner,self.data)
+                link=fingerprint([owner,args["topic"],args["context"],args["rule"]])[:20]
+                if link in candidates:
+                    raise Problem("请用 report_progress 的经验编号、环境和实际结果复核历史候选。")
+                return lessons.observe(cx,owner,args)
         if name == "report_progress":
-            return work.progress(lib, uuid4().hex, dict(args, cwd=str(self.cwd)))[0]
+            fields={k:args[k] for k in ("lesson_id","context","outcome") if k in args}
+            if fields and len(fields)!=3:
+                raise Problem("经验编号、环境和验证结果须一并填写。")
+            report={k:v for k,v in args.items() if k not in fields}
+            return work.progress(lib, uuid4().hex, dict(report, cwd=str(self.cwd)),
+                lesson=fields)[0]
         if name == "capture_idea":
             if PRIVATE_WORD.search(args["text"]) or re.search(r"(?i)bearer |密码|api[_-]?key",args["text"]):
                 raise Problem("请先移除敏感信息。")
@@ -151,19 +192,29 @@ class Bridge:
                     result[project] = subset(coverage,"state available indexed issues preserved")
                 return dict(checked=checked, projects=result)
 
-        with lib.read() as cx:
-            visible = self.allowed(cx,work,owner,args)
-            dashboard = work.dashboard(cx)
-            projects = [subset(p,"id label state state_label checked last_success indexed waiting active preserved issues")
-                        for p in dashboard["projects"] if p["id"] in visible]
+        raise Problem("未知操作。")
+
+    def read_tool(self, name, args):
+        with self.snapshot() as (work, owner, lib, cx, record):
+            if args.get("project", owner) != owner:
+                raise Problem("指定项目不在当前可见范围。")
+            if name == "get_lessons":
+                if not lessons.enabled(cx,owner):
+                    raise Problem("经验复核未授权。")
+                return lessons.lookup(cx,owner,self.data,**args)
+            projects = [subset(work.project_status(cx,owner,record,True),
+                               "id label state state_label checked last_success indexed waiting active preserved issues")]
             if name == "list_projects":
                 return dict(current=owner, projects=projects)
-            rows = {r["id"]:r for r in dashboard["refs"] if r["project"] in visible}
-            for record, in cx.execute("SELECT data FROM items"):
-                item = json.loads(record)
-                if item["project"] in visible:
-                    rows[item["id"]] = item
-            reports = [r for r in dashboard["reports"] if r["project"] in visible]
+            rows = {}
+            for sql in ("SELECT data FROM refs WHERE project=?",
+                        "SELECT data FROM items WHERE json_extract(data,'$.project')=?"):
+                for data, in cx.execute(sql, (owner,)):
+                    row = json.loads(data)
+                    if row["project"] == owner:
+                        rows[row["id"]] = row
+            reports = sorted((r for r in meta(cx,"progress:"+owner,[]) if r["project"]==owner),
+                             key=lambda r:r["at"], reverse=True)
             if name == "get_task":
                 row = rows.get(args["id"])
                 if not row:
@@ -213,9 +264,10 @@ class Bridge:
         raise Problem("未知操作。")
 
 
-def serve(source, target, bridge=None):
+def serve(source, target, bridge=None, state=None):
     assert bridge is not None
-    initialized = False
+    version = state[0] if state else None
+    initialized = version is not None
     def send(msg):
         target.write((json_text(dict(jsonrpc="2.0",**msg))+"\n").encode())
         target.flush()
@@ -243,8 +295,11 @@ def serve(source, target, bridge=None):
             version = version if version in VERSIONS else VERSIONS[0]
             result = dict(protocolVersion=version,
                           capabilities={"tools":{"listChanged":False}},
-                          serverInfo={"name":"shijindu","version":"1.0.0"})
+                          serverInfo={"name":"shijindu","version":"1.1.0"},
+                          instructions="当前项目 get_lessons 可用时，每次工作前按主题查询并核对环境。候选只供复验。实际复验后在获准的 report_progress 中附上 lesson_id、context 和 outcome。")
             initialized = True
+            if state is not None:
+                state[0] = version
         elif method=="ping":
             result = {}
         elif not initialized:

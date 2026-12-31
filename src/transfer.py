@@ -30,6 +30,7 @@ def collect(cx):
     tables={t:cx.execute(f"SELECT * FROM {t}").fetchall() for t in TABLES}
     # Cached HTTP retries are not user records.
     tables["requests"]=[]
+    tables["meta"]=[r for r in tables["meta"] if not r[0].startswith(("test-turns:","turn-checks:"))]
     files={}
     root=DATA/"files"
     if root.is_symlink():
@@ -130,6 +131,10 @@ def populate(cx,tables):
         v.update(enabled=False,relink=True)
     put_meta(cx,"folders",folders)
     put_meta(cx,"scope",{"enabled":[]})
+    put_meta(cx,"lesson-scope",{})
+    put_meta(cx,"lesson-cycle",{})
+    put_meta(cx,"lesson-events",{})
+    cx.execute("DELETE FROM meta WHERE name LIKE 'test-turns:%' OR name LIKE 'turn-checks:%'")
     for table in ("items","events","refs","ref_events","reviews","coverage"):
         for data, in cx.execute(f"SELECT data FROM {table}"):
             if not isinstance(json.loads(data),dict):

@@ -18,6 +18,7 @@ from .sources import STATUS, read_at
 WEB = Path(__file__).resolve().parents[1] / "web"
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/digest.js": ("digest.js", "text/javascript; charset=utf-8"),
     "/codex.js": ("codex.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/interactions.js": ("interactions.js", "text/javascript; charset=utf-8"),
@@ -46,7 +47,13 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.lib = lib
         self.work = work
+        from .inference import Review
         self.history = History(data)
+        self.review = Review(self.history)
+        from .automation import Automation
+        import threading
+        self.auto = Automation(self.history,self.review)
+        threading.Thread(target=self.auto.background,daemon=True).start()
         self.files = data / "files"
         self.token = secrets.token_urlsafe(32)
         self.session = secrets.token_urlsafe(32)
@@ -54,6 +61,12 @@ class Server(ThreadingHTTPServer):
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
         self.cookie = f"sj_{self.server_port}"
+
+
+    def server_close(self):
+        self.auto.close()
+        self.review.clear()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -177,8 +190,42 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path):
         lib, work = self.server.lib, self.server.work
         body = self.body()
+        if path == "/api/automation":
+            return self.server.auto.request(body)
+        if path == "/api/inference":
+            with self.server.history.lock:
+                if body.get("action")=="start" and self.server.auto.job:
+                    raise Problem("自动整理正在运行，请等待本批完成或先暂停。")
+                return self.server.review.request(body)
         if path == "/api/codex":
-            return self.server.history.request(body)
+            with self.server.history.lock:
+                if body.get("action")=="select":
+                    result=self.server.auto.select(body)
+                    self.server.review.clear()
+                else:
+                    result=self.server.history.request(body)
+                result["review"]=self.server.review.request({"action":"poll"})
+                result["automation"]=self.server.auto.view()
+            from . import lessons
+            from .db import meta
+            with lib.read() as cx:
+                records=meta(cx,"folders",{})
+                from .digest import reconcile
+                reports=[r for k,v in records.items() if v.get("enabled") and not v.get("relink")
+                         for r in meta(cx,"progress:"+k,[])]
+                result["items"]=reconcile(result["items"],result["projects"],records,reports)
+                from .results import annotate,authorized
+                evidence={x["link"]:x for ident in records if authorized(cx,ident)
+                          for x in meta(cx,"turn-checks:"+ident,[])}
+                for kind in ("items","groups"):
+                    result[kind]=[dict(group,entries=[annotate(entry,evidence) for entry in group["entries"]])
+                                  for group in result[kind]]
+                result["testResults"]=[dict(last,label=entry["label"]) for ident,entry in records.items()
+                    if lessons.enabled(cx,ident) and (last:=meta(cx,"last-tests:"+ident,None))]
+                result["lessons"]=[dict(row,project=ident,label=entry["label"])
+                    for ident,entry in records.items() if lessons.enabled(cx,ident)
+                    for row in lessons.review(cx,ident,pool=lessons.history_candidates(cx,ident,self.server.files.parent))]
+            return result
         if path == "/api/reviews/preview":
             return lib.preview_review(body, work)
         if path == "/api/evidence/preview":

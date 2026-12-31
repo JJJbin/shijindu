@@ -134,3 +134,53 @@ class HistoryTest(unittest.TestCase):
             skill.write_text("existing")
             self.assertRaises(Problem,desktop.skill_file)
             self.assertEqual(skill.read_text(),"existing")
+
+    def test_rollover(self):
+        more=self.f.with_name("next.jsonl")
+        more.write_text(record("session_meta",id="a",cwd=str(self.project))+
+                        (user("新的独立问题")+answer("正在整理")).replace("2026-01-01","2026-01-02"))
+        r=self.enable()
+        self.assertEqual(r["stats"]["sessions"],1)
+        self.assertEqual(r["stats"]["extra_segments"],1)
+        group,=r["groups"]
+        self.assertTrue(group["title"].startswith("实现报名"))
+        self.assertEqual(group["entries"][0]["request"],"新的独立问题")
+        self.assertEqual(len(group["entries"][0]["steps"]),1)
+        self.assertEqual(self.wait("refresh")["groups"],r["groups"])
+
+    def test_sources_and_consent(self):
+        def make(key,kind,source):
+            (self.f.parent/(key+".jsonl")).write_text(record("session_meta",id=key,cwd=str(self.project),
+                    thread_source=kind,source=source)+answer("仅回复")+user(key)+answer("完成"))
+        make("helper","subagent",{"subagent":{"thread_spawn":{}}})
+        make("guard","guardian_review",{"subagent":{"other":"guardian"}})
+        make("cmd","user","exec")
+        make("assigned","agent_created_thread","vscode")
+        r=self.wait("discover")
+        self.assertEqual(r["choices"][self.key]["count"],4)
+        r=self.wait("select",ids=[self.key])
+        self.assertEqual({g["kind"] for g in r["groups"]},{"dialog","delegated"})
+        r=self.wait("select",ids=[self.key],children=True,commands=True)
+        self.assertEqual(len(r["groups"]),4)
+        self.assertNotIn("guard",str(r))
+        self.h=History(self.data,self.root)
+        self.assertEqual(len(self.wait()["groups"]),4)
+        self.assertEqual(len(self.wait("select",ids=[self.key])["groups"]),2)
+
+    def test_long_history(self):
+        self.file("a",user("<external_codex_apps_open_page>ignored</external_codex_apps_open_page>")+
+                  user("<recommended_plugins>ignored</recommended_plugins>真实需求")+answer("原始答复")+
+                  "".join(user(str(i))+answer("完成") for i in range(20)))
+        r=self.enable()
+        self.assertNotIn("ignored",str(r))
+        entry=r["groups"][0]["entries"][0]
+        self.assertEqual(len(entry["steps"]),20)
+        self.assertEqual(entry["steps"][0]["request"],"真实需求")
+
+    def test_child_no_user(self):
+        self.f.write_text(record("session_meta",id="a",cwd=str(self.project),thread_source="subagent",
+                          source={"subagent":{"thread_spawn":{}}})+answer("已完成"))
+        self.wait("discover")
+        r=self.wait("select",ids=[self.key],children=True)
+        self.assertIn("缺少原始需求",r["groups"][0]["title"])
+        self.assertEqual(r["groups"][0]["entries"][0]["answer"],"已完成")

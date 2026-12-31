@@ -20,11 +20,36 @@ python3 -B portable/codex-test.py
 
 应用运行数据位于当前账号的 `~/Library/Application Support/Shijindu`，请勿提交数据库和导出文件。测试始终使用临时 HOME 和 CODEX_HOME。不要以日常用户直接运行测试用的命令行写入示例。
 
+## 后台和隐私自检
+
+构建、制镜前会执行 `python3 -B portable/privacy_check.py`。检查发布源文件中的用户主目录、检出路径和链接。日志、构建缓存、用户配置禁止纳入发布。版本变更时同步修改 `src/shijindu/care.py` 的版本标记。窗口测试使用独立 HOME，模拟关闭窗口、周期读取、内置进程退出与恢复，不修改系统登录项。
+
+## MCP 资源回归
+
+在 macOS 使用 `python3 -B portable/bench_mcp.py /path/to/previous.app /path/to/current.app` 比较旧的独立进程版本和共享进程版本。仅传入自己构建并核验过的应用。测试创建临时用户目录、两个授权项目和一个无权限目录，无需运行 GUI。每组同时连接 1、5、10 或 20 个入口，预热后运行 30 批 list_projects，每批每连接一个请求。输出进程数、物理内存占用、RSS、就绪时间、整批延迟和进程 CPU 时间。最后等待 63 秒，检查空闲退出、唤醒、越权和即时撤权。不同机器的结果会有差异。
+
+## 安装包与构建缓存
+
+`bash portable/image.sh` 成功制作并验证 DMG 后，自动核对 `dist/` 中每个标准版安装包及其 SHA-256 清单，按主版本、次版本和补丁号的数值保留最新两个版本。新版本低于已有版本、校验失败或清单缺失时停止清理。若同版本重新构建，先将旧包和清单一起移出 `dist/`。
+
+清理仅针对本仓库识别出的历史构建目录、临时镜像、模拟安装与窗口测试环境、Python 解压文件和 Swift 模块缓存。保留本次安装验证需要的 `stage`、校验过的 `runtime.pkg`、非标准安装包、独立备份和验收日志。测试环境是临时的，打包后按上面的顺序重新运行验收。构建与验收脚本互斥运行。
+
+```sh
+python3 -B portable/clean_build.py          # 只预览
+python3 -B portable/clean_build.py --apply  # 执行清理
+```
+
 ## 2.0 会话兼容性
 
-`src/shijindu/history.py` 在授权后解析 CODEX_HOME（默认 ~/.codex）下 sessions、archived_sessions 的 JSONL。识别首行 session_meta 的 cwd 和 id，按 event_msg 或 response_item 中的可见消息整理。每行限 2 MiB，不跟随符号链接，末尾未换行时等下次补读。历史是本地格式适配，遇到新格式先用脱敏样例扩充测试。读取范围保存在用户数据目录的 codex-scope.json，消息摘要仅驻留当前服务进程。
+`src/shijindu/history.py` 在授权后解析 CODEX_HOME（默认 ~/.codex）下 sessions、archived_sessions 的 JSONL。识别首行 session_meta 的 cwd 和 id，按 event_msg 或 response_item 中的可见消息整理。普通记录每行限 2 MiB，可识别的用户消息行最多读取 16 MiB，不跟随符号链接，末尾未换行时等下次补读。历史是本地格式适配，遇到新格式先用脱敏样例扩充测试。读取范围保存在用户数据目录的 codex-scope.json，消息摘要仅驻留当前服务进程。
 
 `src/skills/shijindu-progress/SKILL.md` 随应用打包，确认后装入当前用户的 Codex skills 目录。用真实 Codex app-server 测试发现和工具时不调用模型。不要在有私人会话的 HOME 中运行验收。
+
+## 需求与经验复核
+
+本机解析在 src/shijindu/digest.py。只使用授权的普通和委派会话。语义复核的交换格式是带有 batch 和 groups 字段的 JSON 对象，groups 是非空引用数组的数组。按批次校验引用并限制同一目录。只有用户确认后才更改分组。历史内容变化时不能重用不存在的引用。
+
+src/shijindu/lessons.py 将经验限制在获准项目、主题与环境内。report_progress 的回执和主题必须可关联，简报只证明有人报告了结果，不能证明测试真的执行过。经验面板只展示最近的版本。移除两个 Skill 会撤销经验工具。只启用普通 MCP 时仍有 8 个工具，启用经验后有 10 个。
 
 ## 代码布局
 
@@ -52,3 +77,22 @@ tasks:
 ## 许可
 
 项目代码见 [MIT](LICENSE.md)。内嵌的 Python 及其组件保留[原有许可](Python-LICENSE.txt)。第三方工具和服务不随项目授权。
+
+## 可选的 Codex 深度整理
+
+基础测试不联网。模型功能需要兼容 codex exec 的已登录 CLI，必须支持临时模式、忽略用户配置和规则、禁用记忆与子代理、只读沙盒、JSON 事件及输出 schema。默认探测 Applications 下的 Codex 和 ChatGPT、Homebrew、用户 .local/bin。调用失败时暂停，不降级为可写模式。
+
+在专用测试账号创建两条虚构会话，跨会话更正同一项格式要求，另加一项受阻需求。选该目录，在深度整理中核对预览并确认调用。核对分组、状态、旧经验失效与依据。开启自动整理后，验证无变化不重复调用，追加虚构样本后再次调用。停止后确认结果清空。真实模型测试可能联网并使用额度。
+
+## 持续整理回归
+
+运行 python3 -B -m unittest discover -s tests。test_automation.py 使用临时目录和离线模型替身，覆盖跨项目轮换、授权范围、每日上限、归档、变更、启动恢复与迟到回复。安装后 portable/verify.py 检查持续授权、暂停和重开。真实模型试用前在专用账号确认所有目录，避免在含有未经授权资料的账号勾选自动整理。
+
+## 经验验证与 Skill 隐私
+
+在临时账号跑 portable/window-test.sh 后运行 python3 -B portable/codex-test.py，检查工具、钩子发现、隔离目录、历史候选复验与停用。不要用日常账号运行验收。测试命令只验证发现和处理器，不会替用户信任钩子。
+每次修改两个 Skill 需审核全文及目录，排除机器、组织、任务、账号、会话、真实样本和凭据，再更新 portable/package.py 的 SHA-256 清单。若要兼容原版升级，只向 src/desktop.py 的 PREVIOUS 添加核实过的旧版摘要。
+
+## 回合结束自动复核
+
+test_results.py 覆盖匹配、重复、终止、范围撤销和运行器格式。portable/codex-test.py 检查 Codex 发现四项钩子，执行隔离的真实单元测试，将其退出码和输出按钩子协议回放给安装副本。未代替用户信任钩子，也不等于已验证所有客户端的自然触发。
