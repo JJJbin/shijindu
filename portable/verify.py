@@ -268,9 +268,6 @@ def history_only(home):
     if win:
         # Elevated CI users may otherwise create fixtures owned by the Administrators group.
         sp.run(["icacls",str(sample),"/setowner",os.environ["USERNAME"]],check=True)
-        sys.path.insert(0,str(app/"runtime/code"))
-        from shijindu.winfiles import open_safe
-        os.close(open_safe(folder,[sample.name],personal=True))
     baseline=sample.read_bytes()
     session=Session(home)
     session.api()
